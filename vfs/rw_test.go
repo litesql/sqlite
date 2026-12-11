@@ -424,7 +424,7 @@ func openRW(t *testing.T, s VFS, name string, conns int, params ...string) *sql.
 		t.Fatalf("Register: %v", err)
 	}
 
-	db, err := sql.Open("sqlite", "file:"+name+"?"+strings.Join(append([]string{"vfs=" + vfsName}, params...), "&"))
+	db, err := sql.Open("sqlite-hctree", "file:"+name+"?"+strings.Join(append([]string{"vfs=" + vfsName}, params...), "&"))
 	if err != nil {
 		fsys.Close()
 		t.Fatalf("sql.Open: %v", err)
@@ -533,7 +533,7 @@ var workloadQueries = []string{
 func TestRegister(t *testing.T) {
 	s := newMemStore()
 	db := openRW(t, s, "test.db", 1)
-	ref, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "ref.db"))
+	ref, err := sql.Open("sqlite-hctree", "file:"+filepath.Join(t.TempDir(), "ref.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -847,7 +847,7 @@ func TestRegisterTempFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	db, err := sql.Open("sqlite", "file:test.db?vfs="+vfsName)
+	db, err := sql.Open("sqlite-hctree", "file:test.db?vfs="+vfsName)
 	if err != nil {
 		t.Fatal(err)
 	}

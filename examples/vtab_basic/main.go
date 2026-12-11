@@ -128,7 +128,7 @@ func (c *echoCursor) Rowid() (int64, error) { return int64(c.pos + 1), nil }
 func (c *echoCursor) Close() error          { return nil }
 
 func main() {
-	db, err := sql.Open("sqlite", ":memory:")
+	db, err := sql.Open("sqlite-hctree", ":memory:")
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -74,7 +74,7 @@ import (
 )
 
 const (
-	schemaV1    = "modernc.org/sqlite/attestation/v1"
+	schemaV1    = "github.com/litesql/sqlite/attestation/v1"
 	issuer      = "https://gitlab.com"
 	packageName = "attestation"
 	docName     = "provenance.json"
@@ -177,7 +177,7 @@ func main() {
 		oRetries  = flag.Int("retries", 10, "attempts at the proxy while it does not know the version yet")
 		oWait     = flag.Duration("wait", time.Minute, "pause between those attempts")
 		oCosign   = flag.String("cosign", "cosign", "cosign binary (-verify, -publish)")
-		oModule   = flag.String("module", "modernc.org/sqlite", "module path")
+		oModule   = flag.String("module", "github.com/litesql/sqlite", "module path")
 		oProject  = flag.String("project", "cznic/sqlite", "GitLab project path")
 		oID       = flag.String("project-id", "9241019", "GitLab project ID")
 		oToken    = flag.String("check-token", "", "name of the variable holding the job's ID token, whose claims -observe checks before anything is signed")

@@ -17,9 +17,9 @@ import (
 	"testing"
 	"unsafe"
 
-	"modernc.org/libc"
 	"github.com/litesql/sqlite"
 	sqlite3 "github.com/litesql/sqlite/lib"
+	"modernc.org/libc"
 )
 
 func testKey(b byte) []byte { return bytes.Repeat([]byte{b}, KeySize) }
@@ -51,7 +51,7 @@ func open(t testing.TB, path, vfs, query string) *sql.DB {
 		dsn += "&" + query
 	}
 
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sql.Open("sqlite-hctree", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 	"unsafe"
 
-	"modernc.org/libc"
 	sqlite3 "github.com/litesql/sqlite/lib"
+	"modernc.org/libc"
 )
 
 // OpenFlag is the set of SQLITE_OPEN_ flags SQLite passes to [VFS.Open]. The
@@ -967,7 +967,7 @@ func (t *tempFile) Size() (int64, error) { return t.size, nil }
 //
 //	defer fsvfs.Close()
 //
-//	db, err := sql.Open("sqlite", "file:test.db?vfs="+name)
+//	db, err := sql.Open("sqlite-hctree", "file:test.db?vfs="+name)
 //
 // The connections of this process that open one database through the returned
 // VFS are kept from one another by the package, which runs SQLite's file

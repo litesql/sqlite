@@ -19,10 +19,10 @@ import (
 	"time"
 	"unsafe"
 
-	"modernc.org/libc"
-	"modernc.org/libc/sys/types"
 	"github.com/litesql/sqlite"
 	sqlite3 "github.com/litesql/sqlite/lib"
+	"modernc.org/libc"
+	"modernc.org/libc/sys/types"
 )
 
 func E(err error) string {
@@ -41,7 +41,7 @@ func TestVFS(t *testing.T) {
 	tmpdbdir := t.TempDir()
 
 	func() {
-		db, err := sql.Open("sqlite", "file:"+filepath.Join(tmpdbdir, dbname))
+		db, err := sql.Open("sqlite-hctree", "file:"+filepath.Join(tmpdbdir, dbname))
 		if err != nil {
 			t.Fatalf("unexpected failure to open database, %s", err.Error())
 		}
@@ -64,7 +64,7 @@ func TestVFS(t *testing.T) {
 	}
 	defer fs.Close()
 
-	db, err := sql.Open("sqlite", "file:"+dbname+"?vfs="+vfsid)
+	db, err := sql.Open("sqlite-hctree", "file:"+dbname+"?vfs="+vfsid)
 	if err != nil {
 		t.Fatalf("unexpected failure to open database, %s", err.Error())
 	}
@@ -95,7 +95,7 @@ func TestVFS(t *testing.T) {
 // settled on-disk file.
 func seedDB(t *testing.T, dir, name string, stmts ...string) {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, name))
+	db, err := sql.Open("sqlite-hctree", "file:"+filepath.Join(dir, name))
 	if err != nil {
 		t.Fatalf("open database: %s", err)
 	}
@@ -116,7 +116,7 @@ func openDBViaVFS(t *testing.T, name string, fsys fs.FS) *sql.DB {
 		t.Fatalf("register vfs: %s", err)
 	}
 	t.Cleanup(func() { vfsFS.Close() })
-	db, err := sql.Open("sqlite", "file:"+name+"?vfs="+vfsid)
+	db, err := sql.Open("sqlite-hctree", "file:"+name+"?vfs="+vfsid)
 	if err != nil {
 		t.Fatalf("open database via vfs: %s", err)
 	}
@@ -408,7 +408,7 @@ func TestVFSReadEOFZeroFill(t *testing.T) {
 // embed.FS when it is copied from a live application.
 func seedWALDB(t *testing.T, srcDir, servedDir, name string, stmts ...string) {
 	t.Helper()
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(srcDir, name)+"?_pragma=journal_mode(WAL)")
+	db, err := sql.Open("sqlite-hctree", "file:"+filepath.Join(srcDir, name)+"?_pragma=journal_mode(WAL)")
 	if err != nil {
 		t.Fatalf("open database: %s", err)
 	}
@@ -458,7 +458,7 @@ func TestVFSWALReadOnlyClose(t *testing.T) {
 	}
 	defer vfsFS.Close()
 	for i := 0; i < 2; i++ {
-		db, err := sql.Open("sqlite", "file:"+dbname+"?vfs="+vfsid+"&_pragma=locking_mode(EXCLUSIVE)")
+		db, err := sql.Open("sqlite-hctree", "file:"+dbname+"?vfs="+vfsid+"&_pragma=locking_mode(EXCLUSIVE)")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -517,7 +517,7 @@ func TestVFSDeleteRefused(t *testing.T) {
 	defer vfsFS.Close()
 
 	// Leaving persist and truncate asks for the journal to be deleted
-	db, err := sql.Open("sqlite", "file:"+dbname+"?vfs="+vfsid)
+	db, err := sql.Open("sqlite-hctree", "file:"+dbname+"?vfs="+vfsid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -538,7 +538,7 @@ func TestVFSDeleteRefused(t *testing.T) {
 
 	// A 0-byte database next to a journal: the first read asks for the
 	// journal to be deleted
-	edb, err := sql.Open("sqlite", "file:"+emptyname+"?vfs="+vfsid)
+	edb, err := sql.Open("sqlite-hctree", "file:"+emptyname+"?vfs="+vfsid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -584,7 +584,7 @@ func TestVFSJournalNextToDB(t *testing.T) {
 			if test.mode != "" {
 				dsn += "?_pragma=journal_mode(" + test.mode + ")"
 			}
-			db, err := sql.Open("sqlite", dsn)
+			db, err := sql.Open("sqlite-hctree", dsn)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -619,7 +619,7 @@ func TestVFSJournalNextToDB(t *testing.T) {
 				"file:" + dbname + "?vfs=" + vfsid,
 				"file:" + filepath.Join(served, dbname) + "?mode=ro",
 			} {
-				db, err := sql.Open("sqlite", dsn)
+				db, err := sql.Open("sqlite-hctree", dsn)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -772,7 +772,7 @@ func TestVFSCurrentTime(t *testing.T) {
 	}
 	defer vfsFS.Close()
 
-	db, err := sql.Open("sqlite", "file:"+dbname+"?vfs="+vfsid)
+	db, err := sql.Open("sqlite-hctree", "file:"+dbname+"?vfs="+vfsid)
 	if err != nil {
 		t.Fatal(err)
 	}

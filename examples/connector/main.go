@@ -131,7 +131,7 @@ func main1() error {
 	}
 
 	// db.Driver reports the driver registered as "sqlite", the same value
-	// sql.Open("sqlite", dsn) would have produced.
+	// sql.Open("sqlite-hctree", dsn) would have produced.
 	fmt.Printf("db.Driver() is %T\n", db.Driver())
 	fmt.Printf("total physical connections: %d\n", tracer.connects.Load())
 

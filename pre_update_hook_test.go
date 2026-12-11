@@ -243,7 +243,7 @@ func TestPreUpdateHookRowUnreadable(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "intact.db")
 	text := strings.Repeat("A", 20000)
-	db, err := sql.Open("sqlite", "file:"+path)
+	db, err := sql.Open("sqlite-hctree", "file:"+path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +285,7 @@ func TestPreUpdateHookRowUnreadable(t *testing.T) {
 					t.Fatal(err)
 				}
 
-				db, err := sql.Open("sqlite", "file:"+path)
+				db, err := sql.Open("sqlite-hctree", "file:"+path)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -353,7 +353,7 @@ func TestPreUpdateHookRowUnreadable(t *testing.T) {
 // TestPreUpdateHookTextNUL checks that the pre-update hook gets a TEXT value
 // whole when it holds a NUL. It used to end at the first one.
 func TestPreUpdateHookTextNUL(t *testing.T) {
-	db, err := sql.Open("sqlite", "file::memory:")
+	db, err := sql.Open("sqlite-hctree", "file::memory:")
 	if err != nil {
 		t.Fatal(err)
 	}

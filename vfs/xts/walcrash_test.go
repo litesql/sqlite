@@ -75,7 +75,7 @@ func newWALRig(t testing.TB, s *crashStore, key []byte) *walRig {
 // pages.
 func (r *walRig) db(name string, pragmas ...string) *sql.DB {
 	r.t.Helper()
-	db, err := sql.Open("sqlite", "file:test.db?vfs="+name)
+	db, err := sql.Open("sqlite-hctree", "file:test.db?vfs="+name)
 	if err != nil {
 		r.t.Fatal(err)
 	}

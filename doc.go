@@ -160,7 +160,7 @@
 //	...
 //
 //
-//	db, err := sql.Open("sqlite", dsnURI)
+//	db, err := sql.Open("sqlite-hctree", dsnURI)
 //
 //	...
 //

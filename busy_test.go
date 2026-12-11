@@ -26,7 +26,7 @@ func busyTestConns(t *testing.T, dir, name, busyTimeout, journalMode, lockSQL st
 	if journalMode != "" {
 		dsn += "&_pragma=journal_mode(" + journalMode + ")"
 	}
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sql.Open("sqlite-hctree", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +262,7 @@ func TestBusyTimeoutCommitUnchangedWithoutContext(t *testing.T) {
 // done, database/sql rolls the transaction back through it, and the ROLLBACK
 // has to run then for the connection to leave the transaction.
 func TestBusyTimeoutRollbackAfterContextDone(t *testing.T) {
-	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "rollback.db")+"?_pragma=busy_timeout(10000)")
+	db, err := sql.Open("sqlite-hctree", "file:"+filepath.Join(t.TempDir(), "rollback.db")+"?_pragma=busy_timeout(10000)")
 	if err != nil {
 		t.Fatal(err)
 	}

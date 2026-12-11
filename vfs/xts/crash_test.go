@@ -90,7 +90,7 @@ func newCrashRig(t testing.TB, s *crashStore, keys ...[]byte) *crashRig {
 // db opens name through the VFS called vfsName, with a cache of five pages.
 func (r *crashRig) db(name, vfsName string, pragmas ...string) *sql.DB {
 	r.t.Helper()
-	db, err := sql.Open("sqlite", "file:"+name+"?vfs="+vfsName)
+	db, err := sql.Open("sqlite-hctree", "file:"+name+"?vfs="+vfsName)
 	if err != nil {
 		r.t.Fatal(err)
 	}

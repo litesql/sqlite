@@ -20,7 +20,7 @@ import (
 // *Driver can be handed out for several packages to fill from their init
 // functions; the ordering requirement against Open still stands.
 //
-// Most code has no use for this type. sql.Open("sqlite", dsn) and
+// Most code has no use for this type. sql.Open("sqlite-hctree", dsn) and
 // [NewConnector] both go through the driver this package registers as
 // "sqlite", which carries everything registered with [RegisterFunction],
 // [RegisterScalarFunction], [RegisterDeterministicScalarFunction],

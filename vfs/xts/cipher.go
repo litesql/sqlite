@@ -135,11 +135,11 @@ const KeySize = 32
 // The purposes a key is derived for. The labels are part of format 1: a
 // change of one makes every file written before it unreadable.
 const (
-	labelDatabase      = "modernc.org/sqlite/vfs/xts format 1: database"
-	labelJournal       = "modernc.org/sqlite/vfs/xts format 1: journal"
-	labelJournalLength = "modernc.org/sqlite/vfs/xts format 1: journal length"
-	labelKeyCheck      = "modernc.org/sqlite/vfs/xts format 1: key check"
-	labelWAL           = "modernc.org/sqlite/vfs/xts format 1: write-ahead log"
+	labelDatabase      = "github.com/litesql/sqlite/vfs/xts format 1: database"
+	labelJournal       = "github.com/litesql/sqlite/vfs/xts format 1: journal"
+	labelJournalLength = "github.com/litesql/sqlite/vfs/xts format 1: journal length"
+	labelKeyCheck      = "github.com/litesql/sqlite/vfs/xts format 1: key check"
+	labelWAL           = "github.com/litesql/sqlite/vfs/xts format 1: write-ahead log"
 )
 
 // derive makes the cipher of one purpose from the key of the registration:

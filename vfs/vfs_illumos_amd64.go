@@ -10,8 +10,6 @@ import (
 	"unsafe"
 
 	"modernc.org/libc"
-
-	"modernc.org/sqlite/lib"
 )
 
 var _ = math.Pi

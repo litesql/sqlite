@@ -13,7 +13,7 @@
 //
 //	defer closer.Close()
 //
-//	db, err := sql.Open("sqlite", "file:app.db?vfs="+name)
+//	db, err := sql.Open("sqlite-hctree", "file:app.db?vfs="+name)
 //
 // The key is 32 bytes that nobody else knows. It is given to [Register] and
 // to nothing else: not to a DSN, which ends up in logs and in configuration.
@@ -334,4 +334,4 @@
 // header is put back to the bytes SQLite wrote.
 //
 // A file SQLite opens as a super-journal is stored as it is.
-package xts // import "modernc.org/sqlite/vfs/xts"
+package xts // import "github.com/litesql/sqlite/vfs/xts"

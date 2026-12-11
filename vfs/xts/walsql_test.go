@@ -51,7 +51,7 @@ func openQuick(t testing.TB, path, vfs string) *sql.DB {
 		dsn += "&vfs=" + vfs
 	}
 
-	db, err := sql.Open("sqlite", dsn)
+	db, err := sql.Open("sqlite-hctree", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}

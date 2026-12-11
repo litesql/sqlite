@@ -15,10 +15,10 @@ import (
 	"testing"
 	"unsafe"
 
-	"modernc.org/libc"
-	"modernc.org/libc/sys/types"
 	"github.com/litesql/sqlite"
 	sqlite3 "github.com/litesql/sqlite/lib"
+	"modernc.org/libc"
+	"modernc.org/libc/sys/types"
 )
 
 // The tests in this file call the methods of the VFS as SQLite does, where
@@ -566,7 +566,7 @@ func TestRegisterFullPathname(t *testing.T) {
 	defer fsys.Close()
 
 	open := func(name string) *sql.DB {
-		db, err := sql.Open("sqlite", "file:"+name+"?vfs="+vfsName)
+		db, err := sql.Open("sqlite-hctree", "file:"+name+"?vfs="+vfsName)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -653,7 +653,7 @@ func TestRegisterClose(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	db, err := sql.Open("sqlite", "file:test.db?vfs="+vfsName)
+	db, err := sql.Open("sqlite-hctree", "file:test.db?vfs="+vfsName)
 	if err != nil {
 		t.Fatal(err)
 	}

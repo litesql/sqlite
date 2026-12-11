@@ -62,7 +62,7 @@ func withDB(t *testing.T, s *memStore, pragmas []string, f func(db *sql.DB)) {
 		t.Fatal(err)
 	}
 
-	db, err := sql.Open("sqlite", "file:test.db?vfs="+vfsName)
+	db, err := sql.Open("sqlite-hctree", "file:test.db?vfs="+vfsName)
 	if err != nil {
 		t.Fatal(err)
 	}

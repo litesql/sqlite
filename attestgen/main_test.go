@@ -42,14 +42,14 @@ const (
 	testGoMod  = "h1:+paeT2A3iPRHkQDwG7oA6Tk0zQd5woMEI8q7orfry8k="
 )
 
-var testProject = project{module: "modernc.org/sqlite", path: "cznic/sqlite", id: "9241019"}
+var testProject = project{module: "github.com/litesql/sqlite", path: "cznic/sqlite", id: "9241019"}
 
 func goodDownloads() (direct, proxied *modInfo) {
 	direct = &modInfo{
-		Path: "modernc.org/sqlite", Version: testTag, Sum: testZip, GoModSum: testGoMod,
+		Path: "github.com/litesql/sqlite", Version: testTag, Sum: testZip, GoModSum: testGoMod,
 		Origin: &origin{VCS: "git", URL: "https://gitlab.com/cznic/sqlite", Hash: testCommit, Ref: "refs/tags/" + testTag},
 	}
-	proxied = &modInfo{Path: "modernc.org/sqlite", Version: testTag, Sum: testZip, GoModSum: testGoMod}
+	proxied = &modInfo{Path: "github.com/litesql/sqlite", Version: testTag, Sum: testZip, GoModSum: testGoMod}
 	return direct, proxied
 }
 
@@ -425,7 +425,7 @@ func TestObserve(t *testing.T) {
 func writeDocument(t *testing.T, edit func(d map[string]any)) string {
 	t.Helper()
 	d := map[string]any{
-		"schema": schemaV1, "module": "modernc.org/sqlite", "version": testTag, "commit": testCommit,
+		"schema": schemaV1, "module": "github.com/litesql/sqlite", "version": testTag, "commit": testCommit,
 		"zip_h1": testZip, "gomod_h1": testGoMod, "vendor_json_sha256": strings.Repeat("a", 64),
 		"vendor":   map[string]any{"go": "go1.27.1"},
 		"observed": map[string]any{"start": "", "end": "", "origin": "", "proxy": "", "sumdb": ""},
@@ -450,7 +450,7 @@ func TestReadDocument(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, edit := range map[string]func(d map[string]any){
-		"schema":        func(d map[string]any) { d["schema"] = "modernc.org/sqlite/attestation/v2" },
+		"schema":        func(d map[string]any) { d["schema"] = "github.com/litesql/sqlite/attestation/v2" },
 		"module":        func(d map[string]any) { d["module"] = "modernc.org/libc" },
 		"version":       func(d map[string]any) { d["version"] = "v1.59.0" },
 		"short commit":  func(d map[string]any) { d["commit"] = testCommit[:12] },
@@ -625,9 +625,9 @@ func TestCheckModule(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "vendor.json"), vendor, 0o644)
 	sum := sha256.Sum256(vendor)
 	good := func() (*document, *modInfo) {
-		return &document{Module: "modernc.org/sqlite", Version: testTag, ZipH1: testZip, GoModH1: testGoMod,
+		return &document{Module: "github.com/litesql/sqlite", Version: testTag, ZipH1: testZip, GoModH1: testGoMod,
 				VendorSHA256: hex.EncodeToString(sum[:]), Vendor: json.RawMessage(`{"go":"go1.27.1"}`)},
-			&modInfo{Path: "modernc.org/sqlite", Version: testTag, Sum: testZip, GoModSum: testGoMod, Dir: dir}
+			&modInfo{Path: "github.com/litesql/sqlite", Version: testTag, Sum: testZip, GoModSum: testGoMod, Dir: dir}
 	}
 	if d, m := good(); checkModule(d, m) != nil {
 		t.Fatal("refused a matching module")
@@ -736,9 +736,9 @@ func verifyFixture(t *testing.T, commit string, exts []ext, tsa bool) (v verifie
 	bundle = filepath.Join(t.TempDir(), bundleName)
 	os.WriteFile(bundle, b, 0o644)
 	cosign, argsFile := fakeCosign(t)
-	mod = &modInfo{Path: "modernc.org/sqlite", Version: testTag, Sum: testZip, GoModSum: testGoMod, Dir: modDir}
+	mod = &modInfo{Path: "github.com/litesql/sqlite", Version: testTag, Sum: testZip, GoModSum: testGoMod, Dir: modDir}
 	v = verifier{p: testProject, cosign: cosign, download: func(module, version, dir string, env []string) (*modInfo, error) {
-		if module != "modernc.org/sqlite" || version != testTag {
+		if module != "github.com/litesql/sqlite" || version != testTag {
 			return nil, fmt.Errorf("download of %s@%s", module, version)
 		}
 		for _, kv := range env {

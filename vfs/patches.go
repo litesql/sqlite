@@ -19,7 +19,7 @@
 //
 //	defer fsvfs.Close()
 //
-//	db, err := sql.Open("sqlite", "file:test.db?vfs="+name)
+//	db, err := sql.Open("sqlite-hctree", "file:test.db?vfs="+name)
 //
 // Any [fs.FS] will do, an embed.FS included, which is what makes this useful
 // for shipping a database inside the binary. The VFS is read only: it has no
@@ -50,8 +50,8 @@ import (
 	"time"
 	"unsafe"
 
-	"modernc.org/libc"
 	sqlite3 "github.com/litesql/sqlite/lib"
+	"modernc.org/libc"
 )
 
 // ErrInUse is returned, wrapped, by [FS.Close] while a database opened through

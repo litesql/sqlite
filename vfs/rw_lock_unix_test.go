@@ -390,7 +390,7 @@ func (c *lockChild) output() string {
 func openKind(t *testing.T, path, kind string, params ...string) *sql.DB {
 	t.Helper()
 	if kind == "default" {
-		db, err := sql.Open("sqlite", "file:"+path+"?"+strings.Join(params, "&"))
+		db, err := sql.Open("sqlite-hctree", "file:"+path+"?"+strings.Join(params, "&"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -460,7 +460,7 @@ func TestRegisterLockerChild(t *testing.T) {
 
 		defer fsys.Close()
 		dsn := "file:" + path + "?vfs=" + name
-		db, err := sql.Open("sqlite", dsn)
+		db, err := sql.Open("sqlite-hctree", dsn)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -477,7 +477,7 @@ func TestRegisterLockerChild(t *testing.T) {
 
 		// A second connection of the registration reads and goes away. The
 		// File it had is closed; the lock of the writer must stay.
-		db2, err := sql.Open("sqlite", dsn)
+		db2, err := sql.Open("sqlite-hctree", dsn)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -544,7 +544,7 @@ func TestRegisterLockerProcesses(t *testing.T) {
 		}
 
 		defer fsys.Close()
-		db, err := sql.Open("sqlite", "file:"+path+"?vfs="+name)
+		db, err := sql.Open("sqlite-hctree", "file:"+path+"?vfs="+name)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -626,7 +626,7 @@ func TestRegisterLockerProcesses(t *testing.T) {
 			defer fsys.Close()
 			dsn += "?vfs=" + name
 		}
-		db, err := sql.Open("sqlite", dsn)
+		db, err := sql.Open("sqlite-hctree", dsn)
 		if err != nil {
 			t.Fatal(err)
 		}

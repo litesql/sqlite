@@ -315,7 +315,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	db, err := sql.Open("sqlite", ":memory:")
+	db, err := sql.Open("sqlite-hctree", ":memory:")
 	if err != nil {
 		log.Fatal(err)
 	}
