@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	rootName = "modernc.org/sqlite"
+	rootName = "github.com/litesql/sqlite"
 	rootRepo = "https://gitlab.com/cznic/sqlite"
 	rootRef  = "pkg:golang/modernc.org/sqlite"
 	rootSPDX = "SPDXRef-Package-modernc.org-sqlite"

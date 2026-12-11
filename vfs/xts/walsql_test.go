@@ -16,7 +16,7 @@ import (
 	"sync"
 	"testing"
 
-	sqlite3 "modernc.org/sqlite/lib"
+	sqlite3 "github.com/litesql/sqlite/lib"
 )
 
 // copyDir copies every file of src into a new directory.

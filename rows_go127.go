@@ -4,7 +4,7 @@
 
 //go:build go1.27
 
-package sqlite // import "modernc.org/sqlite"
+package sqlite // import "github.com/litesql/sqlite"
 
 import (
 	"database/sql"
@@ -12,7 +12,7 @@ import (
 	"math"
 	"strconv"
 
-	sqlite3 "modernc.org/sqlite/lib"
+	sqlite3 "github.com/litesql/sqlite/lib"
 )
 
 // Since Go 1.27 database/sql calls NextRow and ScanColumn instead of Next, so

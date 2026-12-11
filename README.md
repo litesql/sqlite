@@ -1,5 +1,7 @@
 ### Pure-Go SQLite, no cgo
 
+HC-tree experimental support for linux/amd64.
+
 The repository you are currently viewing might be a mirror. Please review the guidelines below based on where you are viewing this:
 
 | Platform | Role | Contributing Guidelines |

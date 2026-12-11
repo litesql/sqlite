@@ -10,7 +10,7 @@ import (
 	"unsafe"
 
 	"modernc.org/libc"
-	sqlite3 "modernc.org/sqlite/lib"
+	sqlite3 "github.com/litesql/sqlite/lib"
 )
 
 // hookVFS is a VFS for the tests that passes everything on to SQLite's

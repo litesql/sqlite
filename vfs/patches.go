@@ -51,7 +51,7 @@ import (
 	"unsafe"
 
 	"modernc.org/libc"
-	sqlite3 "modernc.org/sqlite/lib"
+	sqlite3 "github.com/litesql/sqlite/lib"
 )
 
 // ErrInUse is returned, wrapped, by [FS.Close] while a database opened through

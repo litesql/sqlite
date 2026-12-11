@@ -1,0 +1,140 @@
+# 2026 October 7
+#
+# The author disclaims copyright to this source code.  In place of
+# a legal notice, here is a blessing:
+#
+#    May you do good and not evil.
+#    May you find forgiveness for yourself and forgive others.
+#    May you share freely, never taking more than you give.
+#
+#*************************************************************************
+# Tests for validation of index "point" reads - those recorded when a
+# BEGIN CONCURRENT transaction checks a UNIQUE index for a conflicting
+# key (OP_NoConflict) - when the key read is not present in the index.
+#
+# Validation should only fail if another transaction has written the key
+# that was read. It should not fail just because another transaction has
+# modified the next key in the index.
+#
+
+set testdir [file dirname $argv0]
+source $testdir/tester.tcl
+set testprefix hct_validpoint
+
+# Set up the database. Index pi contains keys:
+#
+#   (1,'a'), (2,'a'), (4,'a'), (9,'z')
+#
+# The row with key (4,'a') has a rowid larger than any rowid used by the
+# test transaction, so that modifying it does not affect any intkey
+# reads made by the test transaction.
+#
+proc setup_db {} {
+  hct_reset_db
+  execsql {
+    CREATE TABLE p(reportID INTEGER NOT NULL, name TEXT NOT NULL, value TEXT);
+    CREATE UNIQUE INDEX pi ON p(reportID, name);
+    CREATE TABLE other(x);
+    INSERT INTO p(rowid, reportID, name, value) VALUES(1, 1, 'a', 'x');
+    INSERT INTO p(rowid, reportID, name, value) VALUES(2, 2, 'a', 'x');
+    INSERT INTO p(rowid, reportID, name, value) VALUES(3000, 9, 'z', 'x');
+    INSERT INTO p(rowid, reportID, name, value) VALUES(5000, 4, 'a', 'x');
+  }
+}
+
+# Open a BEGIN CONCURRENT transaction on [db] that checks index pi for
+# key (3,'a'), which is not present. The key is inserted and then deleted
+# again, so that (3,'a') is still not present when the transaction is
+# validated.
+#
+proc open_test_transaction {} {
+  execsql {
+    BEGIN CONCURRENT;
+      INSERT OR REPLACE INTO p(rowid, reportID, name, value)
+          VALUES(100, 3, 'a', 'y');
+      DELETE FROM p WHERE rowid=100;
+      INSERT INTO other VALUES(1);
+  }
+}
+
+#-------------------------------------------------------------------------
+# Test 1: Another transaction replaces (4,'a') - the next key in the
+# index following (3,'a'). This does not conflict with the test
+# transaction.
+#
+setup_db
+sqlite3 db2 test.db
+open_test_transaction
+do_execsql_test -db db2 1.1 {
+  INSERT OR REPLACE INTO p(rowid, reportID, name, value)
+      VALUES(6000, 4, 'a', 'z');
+}
+do_catchsql_test 1.2 { COMMIT } {0 {}}
+catchsql ROLLBACK
+do_execsql_test 1.3 {
+  SELECT rowid, reportID, name FROM p ORDER BY reportID, name
+} {1 1 a  2 2 a  6000 4 a  3000 9 z}
+db2 close
+
+#-------------------------------------------------------------------------
+# Test 2: Another transaction deletes (4,'a'). This does not conflict
+# with the test transaction either.
+#
+setup_db
+sqlite3 db2 test.db
+open_test_transaction
+do_execsql_test -db db2 2.1 {
+  DELETE FROM p WHERE reportID=4 AND name='a';
+}
+do_catchsql_test 2.2 { COMMIT } {0 {}}
+catchsql ROLLBACK
+do_execsql_test 2.3 {
+  SELECT rowid, reportID, name FROM p ORDER BY reportID, name
+} {1 1 a  2 2 a  3000 9 z}
+db2 close
+
+#-------------------------------------------------------------------------
+# Test 3: Another transaction inserts (3,'a'). This does conflict with
+# the test transaction.
+#
+setup_db
+sqlite3 db2 test.db
+open_test_transaction
+do_execsql_test -db db2 3.1 {
+  INSERT INTO p(rowid, reportID, name, value) VALUES(7000, 3, 'a', 'z');
+}
+do_catchsql_test 3.2 { COMMIT } {1 {database is locked}}
+execsql ROLLBACK
+do_execsql_test 3.3 {
+  SELECT rowid, reportID, name FROM p ORDER BY reportID, name
+} {1 1 a  2 2 a  7000 3 a  5000 4 a  3000 9 z}
+db2 close
+
+#-------------------------------------------------------------------------
+# Tests 4 and 5: The test transaction attempts to insert (4,'a') using 
+# INSERT OR IGNORE. Since the key is present, nothing is written to 
+# index pi. Another transaction then replaces (test 4) or deletes (test 5)
+# key (4,'a'). This conflicts with the read of (4,'a') made by the test
+# transaction - there is no write/write conflict to detect it.
+#
+foreach {tn sql} {
+  4 { INSERT OR REPLACE INTO p(rowid, reportID, name, value) 
+          VALUES(6000, 4, 'a', 'z'); }
+  5 { DELETE FROM p WHERE reportID=4 AND name='a' }
+} {
+  setup_db
+  sqlite3 db2 test.db
+  do_execsql_test $tn.1 {
+    BEGIN CONCURRENT;
+      INSERT OR IGNORE INTO p(rowid, reportID, name, value) 
+          VALUES(100, 4, 'a', 'y');
+      SELECT changes();
+      INSERT INTO other VALUES(1);
+  } {0}
+  do_execsql_test -db db2 $tn.2 $sql
+  do_catchsql_test $tn.3 { COMMIT } {1 {database is locked}}
+  catchsql ROLLBACK
+  db2 close
+}
+
+finish_test

@@ -1,0 +1,152 @@
+# 2025 April 18
+#
+# The author disclaims copyright to this source code.  In place of
+# a legal notice, here is a blessing:
+#
+#    May you do good and not evil.
+#    May you find forgiveness for yourself and forgive others.
+#    May you share freely, never taking more than you give.
+#
+#*************************************************************************
+# This file implements regression tests for SQLite library.
+#
+
+set testdir [file dirname $argv0]
+source $testdir/tester.tcl
+set testprefix hct_insert
+
+hct_reset_db
+
+expr srand(0)
+
+do_execsql_test 1.0 {
+  CREATE TABLE t1(a INTEGER PRIMARY KEY, b TEXT);
+  CREATE INDEX i1 ON t1(b);
+
+  WITH s(i) AS (
+    SELECT 1 UNION ALL SELECT i+1 FROM s WHERE i<1000
+  )
+  INSERT INTO t1(b) SELECT hex(randomblob(20)) FROM s;
+}
+
+do_execsql_test 1.1 {
+  BEGIN;
+    INSERT INTO t1(b) VALUES('AAAAAAAAAA');
+    INSERT INTO t1(b) VALUES('zzzzzzzzzz');
+  COMMIT;
+}
+
+#-------------------------------------------------------------------------
+hct_reset_db
+
+set NROW [expr 1000]
+
+do_execsql_test 2.0 {
+  CREATE TABLE t1(a INTEGER PRIMARY KEY, b TEXT);
+
+  WITH s(i) AS (
+    SELECT 1 UNION ALL SELECT i+1 FROM s WHERE i<$NROW
+  )
+  INSERT INTO t1(b) SELECT hex(randomblob(70)) FROM s;
+}
+
+sqlite3 db2 test.db
+do_execsql_test -db db2 2.0.1 {
+  BEGIN;
+    SELECT count(*) FROM t1
+} $NROW
+
+do_execsql_test 2.1 {
+  UPDATE t1 SET b = hex(randomblob(70))
+}
+
+do_execsql_test -db db2 2.1.1 {
+    SELECT count(*) FROM t1
+  END;
+} $NROW
+db2 close
+
+do_test 2.2 {
+  for {set ii 1} {$ii <= $NROW} {incr ii} {
+    db eval {
+      UPDATE t1 SET b = hex(randomblob(70)) WHERE a=$ii;
+    }
+
+    set n [db one {
+      SELECT val FROM hctstats WHERE stat='update_in_place'
+    }]
+    if {$n!=$ii} { error "mismatch ii=$ii n=$n" }
+  }
+} {}
+
+do_execsql_test 2.3 {
+  SELECT val FROM hctstats WHERE stat='update_in_place'
+} $NROW
+
+
+#-------------------------------------------------------------------------
+hct_reset_db
+
+proc rand {min max} {
+  expr {$min + int(abs(rand() * (1 + $max - $min)))}
+}
+db func rand rand
+proc randtext {n} {
+  set char [list a B c D e F g H i J k L m N o P q R s T u V w X y Z]
+  set ret ""
+  for {set ii 0} {$ii<$n} {incr ii} {
+    append ret [lindex $char [rand 0 [llength $char]]]
+  }
+  set ret
+}
+db func randtext randtext
+
+do_execsql_test 3.0 {
+  PRAGMA hct_npagescan = 5;
+  CREATE TABLE t1(a INTEGER PRIMARY KEY, b TEXT);
+  CREATE INDEX i1 ON t1(b);
+
+  WITH s(i) AS (
+    SELECT 1 UNION ALL SELECT i+1 FROM s WHERE i<1000
+  )
+  INSERT INTO t1(b) SELECT randtext(40) FROM s;
+} {5}
+
+do_execsql_test 3.1 {
+  SELECT count(*) FROM hctpgmap;
+  SELECT count(*) FROM hctpgmap WHERE physical_in_use=0;
+} {256 220}
+
+do_test 3.2 {
+  for {set ii 0} {$ii < 50000} {incr ii} {
+    execsql { UPDATE t1 SET b=randtext(40) WHERE a=rand(1, 1000) }
+  }
+} {}
+
+do_execsql_test 3.3 {
+  SELECT count(*) FROM hctpgmap;
+  SELECT count(*) FROM hctpgmap WHERE physical_in_use=0;
+} {256 219}
+
+db close
+sqlite3 db test.db
+db func randtext randtext
+db func rand rand
+
+do_test 3.4 {
+  for {set ii 0} {$ii < 50000} {incr ii} {
+    execsql { UPDATE t1 SET b=randtext(40) WHERE a=rand(1, 1000) }
+  }
+} {}
+
+do_execsql_test 3.5 {
+  SELECT count(*) FROM hctpgmap;
+  SELECT count(*) FROM hctpgmap WHERE physical_in_use=0;
+} {1280 1241}
+
+# execsql_pp { SELECT * FROM hctpgmap; }
+
+
+
+
+finish_test

@@ -18,8 +18,8 @@ import (
 	"unsafe"
 
 	"modernc.org/libc"
-	"modernc.org/sqlite"
-	sqlite3 "modernc.org/sqlite/lib"
+	"github.com/litesql/sqlite"
+	sqlite3 "github.com/litesql/sqlite/lib"
 )
 
 const fill = "with recursive s(v) as (select 1 union all select v+1 from s where v < %d) "

@@ -14,7 +14,7 @@ import (
 	"unsafe"
 
 	"modernc.org/libc"
-	sqlite3 "modernc.org/sqlite/lib"
+	sqlite3 "github.com/litesql/sqlite/lib"
 )
 
 // OpenFlag is the set of SQLITE_OPEN_ flags SQLite passes to [VFS.Open]. The

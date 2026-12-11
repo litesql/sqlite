@@ -10,7 +10,7 @@ import (
 	"unsafe"
 
 	"modernc.org/libc"
-	sqlite3 "modernc.org/sqlite/lib"
+	sqlite3 "github.com/litesql/sqlite/lib"
 )
 
 // walRegion is the size of a region of the wal-index, WALINDEX_PGSZ of

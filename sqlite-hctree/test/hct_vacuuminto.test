@@ -1,0 +1,395 @@
+# 2026 October 22
+#
+# The author disclaims copyright to this source code.  In place of
+# a legal notice, here is a blessing:
+#
+#    May you do good and not evil.
+#    May you find forgiveness for yourself and forgive others.
+#    May you share freely, never taking more than you give.
+#
+#*************************************************************************
+# This file implements regression tests for SQLite library. Specifically,
+# tests for VACUUM INTO with hct source and/or target databases.
+#
+
+set testdir [file dirname $argv0]
+source $testdir/tester.tcl
+source $testdir/hct_common.tcl
+set testprefix hct_vacuuminto
+
+# Return a checksum of the schema and contents of database $db. The
+# checksum includes rowid values for rowid tables.
+#
+proc vi_cksum {db} {
+  set ret [list]
+  lappend ret [$db eval {PRAGMA user_version}]
+  lappend ret [$db eval {PRAGMA application_id}]
+  $db eval {
+    SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY name
+  } {
+    lappend ret $type $name $tbl_name $sql
+    if {$type=="table"} {
+      if {[string match "*WITHOUT ROWID*" $sql]} {
+        set q "SELECT * FROM \"$name\""
+      } else {
+        set q "SELECT _rowid_, * FROM \"$name\" ORDER BY _rowid_"
+      }
+      lappend ret [md5 [$db eval $q]]
+    }
+  }
+  md5 $ret
+}
+
+# Return true if database file $name is an hct database.
+#
+proc is_hct {name} {
+  file exists $name-pagemap
+}
+
+proc populate {db nRow} {
+  $db eval {
+    CREATE TABLE t1(a INTEGER PRIMARY KEY, b, c UNIQUE);
+    CREATE INDEX t1b ON t1(b);
+    CREATE TABLE t2(x, y);
+    CREATE INDEX t2x ON t2(x);
+    CREATE TABLE t3(k TEXT PRIMARY KEY, v) WITHOUT ROWID;
+    CREATE TABLE t4(id INTEGER PRIMARY KEY AUTOINCREMENT, v);
+    CREATE VIEW v1 AS SELECT a, b FROM t1;
+    CREATE TRIGGER tr1 AFTER INSERT ON t2 BEGIN
+      INSERT INTO t4(v) VALUES(new.x);
+    END;
+    PRAGMA user_version = 42;
+    PRAGMA application_id = 1234;
+  }
+  $db eval BEGIN
+  for {set i 1} {$i<=$nRow} {incr i} {
+    $db eval {
+      INSERT INTO t1 VALUES($i*3, randomblob(50), hex(randomblob(20)));
+      INSERT INTO t2 VALUES($i, randomblob(($i % 7)*1000));
+      INSERT INTO t3 VALUES(hex(randomblob(10)), $i);
+    }
+  }
+  # Delete some rows so that the non-IPK rowids in t2 are not contiguous,
+  # and the AUTOINCREMENT counter in t4 is ahead of max(id).
+  $db eval {
+    DELETE FROM t2 WHERE (rowid % 5)==0;
+    DELETE FROM t4 WHERE id>($nRow-10);
+  }
+  $db eval COMMIT
+}
+
+#-------------------------------------------------------------------------
+# Test all four combinations of stock/hct source and target.
+#
+foreach {tn srchct dsthct} {
+  1 0 0
+  2 0 1
+  3 1 0
+  4 1 1
+} {
+  catch { db close }
+  hct_delete_db test.db
+  hct_delete_db test.db2
+
+  if {$srchct} {
+    sqlite3 db file:test.db?hctree=1 -uri 1
+  } else {
+    sqlite3 db test.db -uri 1
+  }
+  set dst "file:test.db2"
+  if {$dsthct} { append dst "?hctree=1" }
+
+  populate db 500
+
+  do_test 1.$tn.0 { is_hct test.db } $srchct
+  do_execsql_test 1.$tn.1 "VACUUM INTO '$dst'"
+  do_test 1.$tn.2 { is_hct test.db2 } $dsthct
+
+  sqlite3 db2 test.db2 -uri 1
+  do_test 1.$tn.3 { vi_cksum db2 } [vi_cksum db]
+  do_execsql_test -db db2 1.$tn.4 { PRAGMA integrity_check } ok
+  do_execsql_test -db db2 1.$tn.5 {
+    SELECT count(*) FROM t1 INDEXED BY t1b WHERE b IS NOT NULL;
+    SELECT count(*) FROM t2 INDEXED BY t2x WHERE x>0;
+    SELECT count(*) FROM t3;
+  } {500 400 500}
+
+  # The AUTOINCREMENT counter is preserved. And the trigger works.
+  do_execsql_test -db db2 1.$tn.6 {
+    SELECT seq FROM sqlite_sequence WHERE name='t4';
+    INSERT INTO t2 VALUES(1000, 'abc');
+    SELECT id, v FROM t4 ORDER BY id DESC LIMIT 1;
+  } {500 501 1000}
+  db2 close
+
+  # Reopen the new database and check it again.
+  sqlite3 db2 test.db2 -uri 1
+  do_execsql_test -db db2 1.$tn.7 {
+    SELECT count(*) FROM t2;
+  } {401}
+  db2 close
+
+  # A second VACUUM INTO the same target fails.
+  do_catchsql_test 1.$tn.8 "VACUUM INTO '$dst'" \
+      {1 {output file already exists}}
+}
+
+#-------------------------------------------------------------------------
+# VACUUM INTO an hct target that already exists.
+#
+catch { db close }
+hct_delete_db test.db
+hct_delete_db test.db2
+sqlite3 db test.db -uri 1
+populate db 20
+
+# An hct database that has been written cannot be used as a target.
+do_test 2.1 {
+  sqlite3 db2 file:test.db2?hctree=1 -uri 1
+  db2 eval { CREATE TABLE x1(a, b) }
+  db2 close
+  is_hct test.db2
+} 1
+do_catchsql_test 2.2 {
+  VACUUM INTO 'file:test.db2?hctree=1'
+} {1 {output file already exists}}
+do_catchsql_test 2.3 {
+  VACUUM INTO 'test.db2'
+} {1 {output file already exists}}
+do_test 2.4 {
+  sqlite3 db2 test.db2 -uri 1
+  db2 eval { SELECT name FROM sqlite_schema }
+} {x1}
+db2 close
+
+# Nor can one that has had its user_version set.
+do_test 2.5 {
+  hct_delete_db test.db2
+  sqlite3 db2 file:test.db2?hctree=1 -uri 1
+  db2 eval { PRAGMA user_version = 5 }
+  db2 close
+} {}
+do_catchsql_test 2.6 {
+  VACUUM INTO 'file:test.db2?hctree=1'
+} {1 {output file already exists}}
+
+#-------------------------------------------------------------------------
+# Regular VACUUM of an hct database is still a no-op. VACUUM INTO of an
+# attached hct database works.
+#
+catch { db close }
+hct_delete_db test.db
+hct_delete_db test.db2
+hct_delete_db test.db3
+hct_reset_db
+populate db 20
+
+do_execsql_test 3.1 {
+  VACUUM;
+  SELECT count(*) FROM t1;
+} {20}
+
+do_test 3.2 {
+  sqlite3 db2 test.db2 -uri 1
+  db2 eval {
+    ATTACH 'file:test.db?hctree=1' AS aux;
+    VACUUM aux INTO 'file:test.db3?hctree=1';
+  }
+  db2 close
+  is_hct test.db3
+} 1
+do_test 3.3 {
+  sqlite3 db3 test.db3
+  set res [vi_cksum db3]
+  db3 close
+  set res
+} [vi_cksum db]
+
+#-------------------------------------------------------------------------
+# VACUUM INTO from an hct database reads a consistent snapshot. Changes
+# made by an uncommitted transaction on another connection are not
+# included in the output.
+#
+catch { db close }
+hct_delete_db test.db
+hct_delete_db test.db2
+hct_reset_db
+populate db 20
+set cksum [vi_cksum db]
+
+do_test 4.1 {
+  sqlite3 db2 file:test.db?hctree=1 -uri 1
+  db2 eval {
+    BEGIN;
+      INSERT INTO t1 VALUES(1000, 'x', 'y');
+      DELETE FROM t2;
+  }
+  db eval { VACUUM INTO 'file:test.db2?hctree=1' }
+  db2 eval COMMIT
+  db2 close
+} {}
+do_test 4.2 {
+  sqlite3 db2 test.db2 -uri 1
+  set res [vi_cksum db2]
+  db2 close
+  set res
+} $cksum
+do_execsql_test 4.3 {
+  SELECT count(*) FROM t1;
+  SELECT count(*) FROM t2;
+} {21 0}
+
+#-------------------------------------------------------------------------
+# The transfer optimization, outside of VACUUM, from an hct source
+# table into a stock destination table in an attached database.
+#
+catch { db close }
+hct_delete_db test.db
+hct_delete_db test.db2
+hct_reset_db
+do_execsql_test 5.0 {
+  CREATE TABLE t1(a, b);
+  CREATE INDEX t1a ON t1(a);
+  WITH s(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM s WHERE i<100)
+  INSERT INTO t1 SELECT i, randomblob(i*50) FROM s;
+  ATTACH 'test.db2' AS aux;
+  CREATE TABLE aux.t1(a, b);
+  CREATE INDEX aux.t1a ON t1(a);
+  INSERT INTO aux.t1 SELECT * FROM main.t1;
+}
+do_execsql_test 5.1 {
+  SELECT count(*), sum(length(b)) FROM aux.t1;
+  PRAGMA aux.integrity_check;
+} {100 252500 ok}
+do_execsql_test 5.2 {
+  SELECT count(*) FROM main.t1 a, aux.t1 b WHERE a.rowid=b.rowid AND a.b=b.b
+} {100}
+
+#-------------------------------------------------------------------------
+# PRAGMA page_size sets the page-size of an hct VACUUM INTO target.
+# Without it, the page-size of the source database is used. An empty
+# $expect means the default page-size of a stock database, which depends
+# on the build.
+#
+foreach {tn srchct srcpgsz pgsz expect} {
+  1 0 {}    {}    {}
+  2 1 {}    {}    4096
+  3 0 1024  {}    1024
+  4 1 1024  {}    1024
+  5 0 16384 {}    16384
+  6 1 8192  {}    8192
+  7 0 {}    1024  1024
+  8 1 {}    1024  1024
+  9 0 1024  16384 16384
+ 10 1 8192  512   512
+} {
+  catch { db close }
+  hct_delete_db test.db
+  hct_delete_db test.db2
+  hct_delete_db test.db3
+  if {$srchct} {
+    set src file:test.db?hctree=1
+  } else {
+    set src test.db
+  }
+  sqlite3 db $src -uri 1
+  if {$srcpgsz!=""} { db eval "PRAGMA page_size = $srcpgsz" }
+  populate db 100
+
+  # Reopen the source so that db->nextPagesize is clear.
+  db close
+  sqlite3 db $src -uri 1
+  if {$pgsz!=""} { db eval "PRAGMA page_size = $pgsz" }
+
+  if {$expect==""} { set expect [db one {PRAGMA page_size}] }
+
+  do_execsql_test 6.$tn.1 { VACUUM INTO 'file:test.db2?hctree=1' }
+  sqlite3 db2 test.db2 -uri 1
+  do_test 6.$tn.2 { is_hct test.db2 } 1
+  do_execsql_test -db db2 6.$tn.3 { PRAGMA page_size } $expect
+  do_test 6.$tn.4 { vi_cksum db2 } [vi_cksum db]
+  do_execsql_test -db db2 6.$tn.5 { PRAGMA integrity_check } ok
+  db2 close
+
+  # The VACUUM INTO does not change db->nextPagesize. A new hct database
+  # attached afterwards uses the requested page-size, or the hct default.
+  set e [expr {$pgsz=="" ? 4096 : $pgsz}]
+  do_execsql_test 6.$tn.6 {
+    ATTACH 'file:test.db3?hctree=1' AS aux;
+    CREATE TABLE aux.x1(a);
+    PRAGMA aux.page_size;
+    DETACH aux;
+  } $e
+}
+
+# A plain ATTACH of a new hct database also uses db->nextPagesize. An
+# existing hct database is not affected.
+#
+catch { db close }
+hct_delete_db test.db
+hct_delete_db test.db2
+sqlite3 db test.db -uri 1
+do_execsql_test 7.1 {
+  PRAGMA page_size = 2048;
+  ATTACH 'file:test.db2?hctree=1' AS aux;
+  CREATE TABLE aux.t1(x);
+  PRAGMA aux.page_size;
+} {2048}
+do_execsql_test 7.2 {
+  DETACH aux;
+  PRAGMA page_size = 8192;
+  ATTACH 'file:test.db2?hctree=1' AS aux;
+  PRAGMA aux.page_size;
+} {2048}
+
+#-------------------------------------------------------------------------
+# VACUUM INTO an hct target uses the direct-write path. The data is
+# written directly to the target database, not staged in the in-memory
+# tree until the transaction is committed. Test this by checking that
+# the peak heap usage during the VACUUM INTO is much smaller than the
+# size of the data copied (roughly 5MB in each of three b-trees). If the
+# data were staged in the tree, the peak would be more than 15MB.
+#
+foreach {tn srchct} {
+  1 0
+  2 1
+} {
+  catch { db close }
+  hct_delete_db test.db
+  hct_delete_db test.db2
+  if {$srchct} {
+    set src file:test.db?hctree=1
+  } else {
+    set src test.db
+  }
+  sqlite3 db $src -uri 1
+  do_execsql_test 8.$tn.1 {
+    CREATE TABLE t1(a INTEGER PRIMARY KEY, b);
+    CREATE INDEX t1b ON t1(substr(b, 1, 500));
+    CREATE TABLE t2(k PRIMARY KEY, v) WITHOUT ROWID;
+    WITH s(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM s WHERE i<5000)
+    INSERT INTO t1 SELECT i, randomblob(1000) FROM s;
+    INSERT INTO t2 SELECT b, a FROM t1;
+  }
+  db close
+  # Reopen the source with a small cache, so that the stock page-cache
+  # does not contribute much to the heap usage measured below.
+  sqlite3 db $src -uri 1
+  db eval { PRAGMA cache_size = 10; SELECT count(*) FROM t1 }
+
+  do_test 8.$tn.2 {
+    set base [sqlite3_memory_used]
+    sqlite3_memory_highwater 1
+    db eval { VACUUM INTO 'file:test.db2?hctree=1' }
+    set peak [expr {[sqlite3_memory_highwater] - $base}]
+    expr {$peak < 1000000}
+  } 1
+
+  sqlite3 db2 test.db2 -uri 1
+  do_test 8.$tn.3 { vi_cksum db2 } [vi_cksum db]
+  do_execsql_test -db db2 8.$tn.4 { PRAGMA integrity_check } ok
+  db2 close
+}
+
+catch { db close }
+finish_test

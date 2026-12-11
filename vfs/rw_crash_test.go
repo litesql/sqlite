@@ -12,8 +12,8 @@ import (
 	"math/rand"
 	"testing"
 
-	"modernc.org/sqlite"
-	sqlite3 "modernc.org/sqlite/lib"
+	"github.com/litesql/sqlite"
+	sqlite3 "github.com/litesql/sqlite/lib"
 )
 
 // The transaction the crash tests interrupt. With a cache of five pages it

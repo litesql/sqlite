@@ -21,8 +21,8 @@ import (
 
 	"modernc.org/libc"
 	"modernc.org/libc/sys/types"
-	"modernc.org/sqlite"
-	sqlite3 "modernc.org/sqlite/lib"
+	"github.com/litesql/sqlite"
+	sqlite3 "github.com/litesql/sqlite/lib"
 )
 
 func E(err error) string {

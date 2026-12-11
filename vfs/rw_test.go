@@ -21,8 +21,8 @@ import (
 	"sync"
 	"testing"
 
-	"modernc.org/sqlite"
-	sqlite3 "modernc.org/sqlite/lib"
+	"github.com/litesql/sqlite"
+	sqlite3 "github.com/litesql/sqlite/lib"
 )
 
 // memStore is the storage behind the VFS the tests register. Next to what a

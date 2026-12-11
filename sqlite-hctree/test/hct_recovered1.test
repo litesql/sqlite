@@ -1,0 +1,304 @@
+# 2026 December 10
+#
+# The author disclaims copyright to this source code.  In place of
+# a legal notice, here is a blessing:
+#
+#    May you do good and not evil.
+#    May you find forgiveness for yourself and forgive others.
+#    May you share freely, never taking more than you give.
+#
+#*************************************************************************
+#
+# Tests for handling of pages left with the LOGICAL_EVICTED flag set by a
+# writer that crashed part-way through a balance operation.
+#
+# Recovery sets the LOGICAL_RECOVERED flag on every page that has the
+# LOGICAL_EVICTED flag set. (LOGICAL_RECOVERED uses the bit formerly used
+# for LOGICAL_IRREVICTED, which was only ever set on EVICTED pages assumed
+# to have no live owner.) After that:
+#
+#   * a page with EVICTED set may still not be reached by following a
+#     pointer from its parent, but
+#
+#   * any client that reaches an EVICTED+RECOVERED page by following the
+#     right-hand-peer pointer of a page that is not itself EVICTED may
+#     clear both flags, as this proves the page is still linked into
+#     its list.
+#
+# There are two cases:
+#
+#   1) The writer crashed before committing the left-hand peer of the
+#      evicted page(s). The evicted pages are still linked into their
+#      list. The first client to pass through them clears the flags. No
+#      writer should have to retry because of them.
+#
+#   2) The writer crashed after committing the left-hand peer, but before
+#      updating the parent list. The evicted pages are no longer linked
+#      into their list, but are still pointed to by the parent. They must
+#      remain EVICTED forever (or until the parent list is fixed), as they
+#      contain stale data.
+#
+
+set testdir [file dirname $argv0]
+source $testdir/tester.tcl
+source $testdir/hct_common.tcl
+set testprefix hct_recovered1
+
+# Return a list of the values of the named hctpgmap columns for slot $slot.
+#
+proc pgmap {slot args} {
+  db eval "SELECT [join $args ,] FROM hctpgmap WHERE slot=$slot"
+}
+
+# Set column $col of hctpgmap slot $slot to $val. Leave all other columns
+# unchanged.
+#
+proc pgmap_set {slot col val} {
+  db eval "UPDATE hctpgmap SET $col=$val WHERE slot=$slot"
+}
+
+# Return the logical page number of the parent of logical page $pg.
+#
+proc hct_parent {pg} {
+  db one {
+    SELECT slot FROM hctpgmap, hctentry
+    WHERE hctentry.pgno=hctpgmap.value AND logical_in_use AND child=$pg
+  }
+}
+
+# Return the list of keys stored on the page currently mapped to logical
+# page $pg.
+#
+proc hct_page_keys {pg} {
+  db eval {
+    SELECT ikey FROM hctentry, hctpgmap
+    WHERE slot=$pg AND pgno=value ORDER BY ikey
+  }
+}
+
+# Return the number of key-write operations performed by connection db so
+# far. A write that has to be retried is counted once for each attempt.
+# (The 'nretry' statistic is not used because it does not count retries
+# caused by failure to commit a page at flush time.)
+#
+proc nkeyop {} {
+  db one {SELECT val FROM hctstats WHERE stat='nkeyop'}
+}
+
+# Close and reopen the database, running recovery.
+#
+proc reopen_db {} {
+  db close
+  sqlite3 db test.db
+  db eval { SELECT count(*) FROM sqlite_schema }
+}
+
+# Create table t1 with 400 rows, each with a 250 byte blob. With 4KiB pages
+# this is around 28 leaves.
+#
+proc setup_db {} {
+  hct_reset_db
+  db eval {
+    CREATE TABLE t1(a INTEGER PRIMARY KEY, b BLOB);
+    WITH s(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM s WHERE i<400)
+    INSERT INTO t1 SELECT i, randomblob(250) FROM s;
+  }
+}
+
+#-------------------------------------------------------------------------
+# 1.*: A single linked-in leaf with the EVICTED flag set. The first write
+#      to that leaf after recovery should succeed without any retries
+#      and leave both flags clear.
+#
+setup_db
+set L [lindex [hct_leaf_list db t1] 10]
+set k [lindex [hct_page_keys $L] 1]
+
+do_test 1.0 {
+  pgmap_set $L logical_evicted 1
+  reopen_db
+  pgmap $L logical_evicted logical_recovered
+} {1 1}
+
+do_test 1.1 {
+  set n0 [nkeyop]
+  db eval { UPDATE t1 SET b=randomblob(250) WHERE a=$k }
+  expr [nkeyop] - $n0
+} {1}
+
+do_test 1.2 {
+  pgmap $L logical_evicted logical_recovered
+} {0 0}
+
+do_execsql_test 1.3 {
+  SELECT count(*), sum(length(b)) FROM t1;
+} {400 100000}
+
+#-------------------------------------------------------------------------
+# 2.*: As 1.*, but with the RECOVERED bit already set before recovery
+#      runs - as in a database last used by a version that set the same
+#      bit as IRREVICTED during a forced eviction. This time the flags
+#      are cleared by a read-only scan.
+#
+setup_db
+set L [lindex [hct_leaf_list db t1] 10]
+
+do_test 2.0 {
+  pgmap_set $L logical_evicted 1
+  pgmap_set $L logical_recovered 1
+  reopen_db
+  pgmap $L logical_evicted logical_recovered
+} {1 1}
+
+do_execsql_test 2.1 {
+  SELECT count(*), sum(length(b)) FROM t1;
+} {400 100000}
+
+do_test 2.2 {
+  pgmap $L logical_evicted logical_recovered
+} {0 0}
+
+#-------------------------------------------------------------------------
+# 3.*: Two adjacent linked-in leaves with the EVICTED flag set - as left
+#      by a writer that evicted a page and its right-hand peer. Both
+#      are cleared by a single write to the second, as the writer passes
+#      through the first on the way to it.
+#
+setup_db
+set lLeaf [hct_leaf_list db t1]
+set L1 [lindex $lLeaf 10]
+set L2 [lindex $lLeaf 11]
+set k [lindex [hct_page_keys $L2] 1]
+
+do_test 3.0 {
+  pgmap_set $L1 logical_evicted 1
+  pgmap_set $L2 logical_evicted 1
+  reopen_db
+  list [pgmap $L1 logical_evicted logical_recovered] \
+       [pgmap $L2 logical_evicted logical_recovered]
+} {{1 1} {1 1}}
+
+do_test 3.1 {
+  set n0 [nkeyop]
+  db eval { UPDATE t1 SET b=randomblob(250) WHERE a=$k }
+  expr [nkeyop] - $n0
+} {1}
+
+do_test 3.2 {
+  list [pgmap $L1 logical_evicted logical_recovered] \
+       [pgmap $L2 logical_evicted logical_recovered]
+} {{0 0} {0 0}}
+
+do_execsql_test 3.3 {
+  SELECT count(*), sum(length(b)) FROM t1;
+} {400 100000}
+
+#-------------------------------------------------------------------------
+# 4.*: Pages that are no longer linked into their list, but are still
+#      pointed to by their parent.
+#
+#      This state is created by performing a real balance, then using the
+#      hctpgmap table to restore the parent page to the version from
+#      before the balance, and to mark the pages discarded by the balance
+#      as in-use and EVICTED again. This is the state the database would
+#      be in had the writer crashed after committing the left-hand peer
+#      but before updating the parent list.
+#
+setup_db
+set lBefore [hct_leaf_list db t1]
+set L [lindex $lBefore 10]
+set k [lindex [hct_page_keys $L] 1]
+set P [hct_parent $L]
+set Pold [pgmap $P value]
+
+# Grow a row on leaf $L so that it must be split. This evicts $L and its
+# right-hand peer, copies their contents to new pages, and updates the
+# parent.
+do_execsql_test 4.0 {
+  UPDATE t1 SET b=randomblob(1500) WHERE a=$k
+}
+set lAfter [hct_leaf_list db t1]
+set lGone [list]
+foreach pg $lBefore {
+  if {[lsearch $lAfter $pg]<0} { lappend lGone $pg }
+}
+
+do_test 4.1 {
+  list [lsearch $lGone $L] [llength $lGone]
+} {0 2}
+
+# Undo the parent list update and the freeing of the discarded pages.
+#
+set Pnew [pgmap $P value]
+pgmap_set $P value $Pold
+pgmap_set $Pold physical_in_use 1
+pgmap_set $Pnew physical_in_use 0
+foreach pg $lGone {
+  pgmap_set $pg logical_in_use 1
+  pgmap_set $pg logical_evicted 1
+  pgmap_set [pgmap $pg value] physical_in_use 1
+}
+
+proc check_contents {tn} {
+  uplevel [list do_execsql_test $tn.1 {
+    SELECT count(*), sum(length(b)) FROM t1;
+  } {400 101250}]
+  uplevel [list do_execsql_test $tn.2 {
+    SELECT length(b) FROM t1 WHERE a=$k
+  } {1500}]
+
+  # Seek to each key that was on the discarded pages.
+  set lKey [list]
+  foreach pg $::lGone {
+    foreach key [db eval {
+      SELECT ikey FROM hctentry, hctpgmap WHERE slot=$pg AND pgno=value
+    }] {
+      lappend lKey $key
+    }
+  }
+  set res [list]
+  foreach key $lKey {
+    lappend res [db one { SELECT length(b) FROM t1 WHERE a=$key }]
+  }
+  set expect [list]
+  foreach key $lKey {
+    lappend expect [expr {$key==$::k ? 1500 : 250}]
+  }
+  uplevel [list do_test $tn.3 [list list {*}$res] $expect]
+}
+
+# The database should be readable and correct in this state.
+check_contents 4.2
+
+do_test 4.3 {
+  reopen_db
+  set res [list]
+  foreach pg $lGone {
+    lappend res [pgmap $pg logical_evicted logical_recovered]
+  }
+  set res
+} {{1 1} {1 1}}
+
+check_contents 4.4
+
+# Write to keys within the range of the discarded pages. These writes
+# go to the new pages that replaced them.
+do_test 4.5 {
+  db eval {
+    UPDATE t1 SET b=randomblob(1500) WHERE a=$k;
+    UPDATE t1 SET b=randomblob(250) WHERE a=$k+1;
+  }
+} {}
+
+check_contents 4.6
+
+# The discarded pages must still be EVICTED.
+do_test 4.7 {
+  set res [list]
+  foreach pg $lGone {
+    lappend res [pgmap $pg logical_evicted logical_recovered]
+  }
+  set res
+} {{1 1} {1 1}}
+
+finish_test

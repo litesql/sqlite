@@ -7,9 +7,9 @@ import (
 	"log"
 	"regexp"
 
-	_ "modernc.org/sqlite"
-	sqlite "modernc.org/sqlite"
-	"modernc.org/sqlite/vtab"
+	_ "github.com/litesql/sqlite"
+	sqlite "github.com/litesql/sqlite"
+	"github.com/litesql/sqlite/vtab"
 )
 
 // Register a minimal REGEXP(pattern, value) UDF so SQLite can evaluate

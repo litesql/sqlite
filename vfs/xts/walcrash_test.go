@@ -14,7 +14,7 @@ import (
 	"sync"
 	"testing"
 
-	"modernc.org/sqlite/vfs"
+	"github.com/litesql/sqlite/vfs"
 )
 
 // walRig is a crash store with what a database in WAL mode needs on it. The

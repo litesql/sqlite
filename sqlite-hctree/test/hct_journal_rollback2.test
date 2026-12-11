@@ -1,0 +1,345 @@
+# 2026 October 27
+#
+# The author disclaims copyright to this source code.  In place of
+# a legal notice, here is a blessing:
+#
+#    May you do good and not evil.
+#    May you find forgiveness for yourself and forgive others.
+#    May you share freely, never taking more than you give.
+#
+#*************************************************************************
+#
+# Tests for the sqlite3_hct_journal_rollback() API.
+#
+
+set testdir [file dirname $argv0]
+source $testdir/tester.tcl
+set testprefix hct_journal_rollback2
+
+hct_reset_db
+catch_hct_journal_init db
+sqlite3_hct_journal_setmode db LEADER
+
+do_test 1.0 {
+  foreach sql [split [string trim {
+    CREATE TABLE t1(a PRIMARY KEY, b TEXT) WITHOUT ROWID;
+    INSERT INTO t1 VALUES(1, 'one');
+    INSERT INTO t1 VALUES(2, 'two');
+    INSERT INTO t1 VALUES(3, 'three');
+
+    UPDATE t1 SET b='twoB' WHERE a=2;
+
+    INSERT INTO t1 VALUES(4, 'four');
+    INSERT INTO t1 VALUES(5, 'five');
+    INSERT INTO t1 VALUES(6, 'six');
+
+    DELETE FROM t1 WHERE a=4;
+    UPDATE t1 SET b='oneB' WHERE a=1;
+
+    INSERT INTO t1 VALUES(7, 'seven');
+    INSERT INTO t1 VALUES(8, 'eight');
+    INSERT INTO t1 VALUES(9, 'nine');
+  }] "\n"] {
+    hct_write_leader db [string trim $sql]
+  }
+} {}
+
+set nLeaderCid [db one {SELECT max(cid) FROM hct_journal}]
+
+# Write the transactions with cid values in list $lCid, in order, from the
+# leader db to follower db $fdb.
+#
+proc write_to_follower {fdb lCid} {
+  foreach cid $lCid {
+    db eval { SELECT cid, snapshot, query FROM hct_journal WHERE cid=$cid } {
+      hct_write_follower $fdb $cid $snapshot $query
+    }
+  }
+}
+
+# Open a new FOLLOWER mode database $file using handle $fdb.
+#
+proc open_follower {fdb file} {
+  hct_delete_db $file
+  sqlite3 $fdb file:$file?hctree=1 -uri 1
+  catch_hct_journal_init $fdb
+  sqlite3_hct_journal_setmode $fdb FOLLOWER
+}
+
+# Return the contiguous prefix of the cid values in $lCid (plus cid=1,
+# which is written by sqlite3_hct_journal_init).
+#
+proc contiguous_cids {lCid} {
+  array set A [list]
+  foreach cid $lCid { set A($cid) 1 }
+  set ret [list]
+  for {set ii 1} {1} {incr ii} {
+    lappend ret $ii
+    if {[info exists A([expr $ii+1])]==0} break
+  }
+  set ret
+}
+
+# Run a rollback test:
+#
+#   1) Write the transactions in $lCid to a new follower db (db2).
+#
+#   2) Open a read transaction on the same db using a second connection
+#      (db3), and call sqlite3_hct_journal_rollback() on db2.
+#
+#   3) Check that the read transaction on db3 is unaffected, and that
+#      both db2 and a new transaction on db3 now see the contiguous prefix.
+#
+#   4) Check that a crash/restart following the rollback leaves the db
+#      unchanged.
+#
+#   5) Write all remaining transactions to db2 and check that the db
+#      matches the leader. And that it is possible to switch to LEADER mode.
+#
+# The db contents are compared using SQL script $sql.
+#
+proc do_rb_test {tn lCid {sql {SELECT * FROM t1}}} {
+  set lContig [contiguous_cids $lCid]
+
+  # Find the expected contents of the db after rollback.
+  open_follower db4 test.db4
+  write_to_follower db4 [lrange $lContig 1 end]
+  set expect [db4 eval $sql]
+  db4 close
+
+  open_follower db2 test.db2
+  write_to_follower db2 $lCid
+  sqlite3 db3 test.db2
+
+  db3 eval BEGIN
+  set before [db3 eval $sql]
+  uplevel [list do_test $tn.1 {sqlite3_hct_journal_rollback db2} SQLITE_OK]
+  uplevel [list do_test $tn.2 [list db3 eval $sql] $before]
+  db3 eval COMMIT
+
+  uplevel [list do_execsql_test -db db2 $tn.3 $sql $expect]
+  uplevel [list do_execsql_test -db db3 $tn.4 $sql $expect]
+  uplevel [list \
+      do_execsql_test -db db2 $tn.5 {SELECT cid FROM hct_journal} $lContig
+  ]
+  uplevel [list \
+      do_execsql_test -db db3 $tn.6 {SELECT cid FROM hct_journal} $lContig
+  ]
+
+  # A second call is a no-op.
+  uplevel [list do_test $tn.7 {sqlite3_hct_journal_rollback db2} SQLITE_OK]
+  uplevel [list do_execsql_test -db db2 $tn.8 $sql $expect]
+
+  # Crash and restart.
+  hct_copy_db test.db2 test.db3
+  sqlite3 db5 test.db3
+  uplevel [list do_execsql_test -db db5 $tn.9 $sql $expect]
+  uplevel [list \
+      do_execsql_test -db db5 $tn.10 {SELECT cid FROM hct_journal} $lContig
+  ]
+  db5 close
+  db3 close
+
+  # Write the remaining transactions.
+  set lRest [list]
+  for {set ii [expr [llength $lContig]+1]} {$ii<=$::nLeaderCid} {incr ii} {
+    lappend lRest $ii
+  }
+  write_to_follower db2 $lRest
+  uplevel [list \
+      do_execsql_test -db db2 $tn.11 $sql [db eval $sql]
+  ]
+  uplevel [list do_execsql_test -db db2 $tn.12 {
+    SELECT count(*), min(cid), max(cid) FROM hct_journal
+  } [list $::nLeaderCid 1 $::nLeaderCid]]
+  uplevel [list do_test $tn.13 {
+    sqlite3_hct_journal_setmode db2 LEADER
+  } SQLITE_OK]
+
+  db2 close
+}
+
+do_rb_test 2.1 {2 3 4 5}
+do_rb_test 2.2 {2 3 4 5 7 9 11}
+do_rb_test 2.3 {2 7 9 12 5 4 3}
+do_rb_test 2.4 {2 14 13 12 5 4 3 6 7 10}
+do_rb_test 2.5 {2 3 4 6 7 8 9 11 12 13 14}
+do_rb_test 2.6 {2 3 4 5 6 7 8 9 10 11 12 13 14}
+
+# Roll back an UPDATE (cid 11) and a DELETE (cid 10).
+do_rb_test 2.7 {2 3 4 5 6 7 8 11 10}
+
+#-------------------------------------------------------------------------
+# Error cases.
+#
+do_test 3.1 {
+  sqlite3_hct_journal_rollback db
+} {SQLITE_ERROR}
+do_test 3.2 {
+  sqlite3_errmsg db
+} {not a FOLLOWER mode db}
+
+do_test 3.3 {
+  open_follower db2 test.db2
+  write_to_follower db2 {2 3 5}
+  db2 eval BEGIN
+  db2 eval {SELECT * FROM t1}
+  sqlite3_hct_journal_rollback db2
+} {SQLITE_ERROR}
+do_test 3.4 {
+  db2 eval COMMIT
+  sqlite3_hct_journal_rollback db2
+} {SQLITE_OK}
+do_execsql_test -db db2 3.5 {
+  SELECT cid FROM hct_journal
+} {1 2 3}
+db2 close
+
+#-------------------------------------------------------------------------
+# Larger transactions, so that rollback involves multi-page trees and
+# index keys.
+#
+hct_reset_db
+catch_hct_journal_init db
+sqlite3_hct_journal_setmode db LEADER
+
+do_test 4.0 {
+  hct_write_leader db {
+    CREATE TABLE t1(a INTEGER PRIMARY KEY, b TEXT, c INTEGER);
+    CREATE INDEX t1b ON t1(b);
+  }
+  for {set ii 0} {$ii<8} {incr ii} {
+    set i1 [expr $ii*250 + 1]
+    set i2 [expr $ii*250 + 250]
+    hct_write_leader db "
+      WITH s(i) AS (SELECT $i1 UNION ALL SELECT i+1 FROM s WHERE i<$i2)
+      INSERT INTO t1 SELECT i, printf('%.200c%d', 'b', i), i FROM s;
+    "
+  }
+  hct_write_leader db {UPDATE t1 SET b=b||'x', c=c+1 WHERE a<=1000}
+  hct_write_leader db {UPDATE t1 SET b=b||'y', c=c+2 WHERE a>1000}
+  hct_write_leader db {DELETE FROM t1 WHERE (a%3)=0 AND a<=1000}
+  hct_write_leader db {DELETE FROM t1 WHERE (a%3)=0 AND a>1000}
+  db one {SELECT count(*) FROM t1}
+} {1334}
+
+set nLeaderCid [db one {SELECT max(cid) FROM hct_journal}]
+set sql4 {
+  SELECT count(*), md5sum(a, b, c) FROM t1;
+  SELECT md5sum(b) FROM (SELECT b FROM t1 INDEXED BY t1b ORDER BY b);
+}
+
+# cid 2: CREATE TABLE/INDEX
+# cid 3..10: INSERT 250 rows each (depend on 2)
+# cid 11: UPDATE (depends on 7)
+# cid 12: UPDATE (depends on 11)
+# cid 13, 14: DELETE (depend on 12)
+do_rb_test 4.1 {2 3 4 5 6 7 11 9 10} $sql4
+do_rb_test 4.2 {2 3 4 5 6 7 8 9 10 11 12 14} $sql4
+do_rb_test 4.3 {2 3 4 5 6 7 11 10 9} $sql4
+do_rb_test 4.4 {2 10 9 8 7 6 5 4} $sql4
+
+#-------------------------------------------------------------------------
+# Roll back a follower, then immediately switch it to LEADER mode and
+# write new transactions - some of which modify rows that were written
+# by the rolled back transactions - while other connections hold read
+# transactions open throughout.
+#
+# Uses the leader db from section 4.
+#
+set lWrite {
+  {UPDATE t1 SET c=c+100 WHERE a BETWEEN 1200 AND 1800}
+  {REPLACE INTO t1 VALUES(1999, 'new1999', 1999), (2001, 'new2001', 2001)}
+  {DELETE FROM t1 WHERE a BETWEEN 1240 AND 1260}
+  {UPDATE t1 SET b=b||'z' WHERE (a%7)=0}
+  {DELETE FROM t1 WHERE a>1900}
+}
+
+proc do_rb_leader_test {tn lCid} {
+  set lContig [contiguous_cids $lCid]
+  set sql $::sql4
+
+  # Expected results. $E(N) is the db contents after N leader writes.
+  open_follower db4 test.db4
+  write_to_follower db4 [lrange $lContig 1 end]
+  set E(0) [db4 eval $sql]
+  sqlite3_hct_journal_setmode db4 LEADER
+  set ii 0
+  foreach w $::lWrite {
+    hct_write_leader db4 $w
+    set E([incr ii]) [db4 eval $sql]
+  }
+  db4 close
+
+  open_follower db2 test.db2
+  write_to_follower db2 $lCid
+
+  # db3: reader opened before the rollback, sees the gapped db.
+  sqlite3 db3 test.db2
+  db3 eval BEGIN
+  set before [db3 eval $sql]
+
+  uplevel [list do_test $tn.1 {sqlite3_hct_journal_rollback db2} SQLITE_OK]
+
+  # db5: reader opened after the rollback, before the switch to LEADER.
+  sqlite3 db5 test.db2
+  db5 eval BEGIN
+  uplevel [list do_execsql_test -db db5 $tn.2 $sql $E(0)]
+
+  uplevel [list do_test $tn.3 {sqlite3_hct_journal_setmode db2 LEADER} SQLITE_OK]
+
+  # db6: reader opened after the switch, before any leader writes.
+  sqlite3 db6 test.db2
+  db6 eval BEGIN
+  uplevel [list do_execsql_test -db db6 $tn.4 $sql $E(0)]
+
+  # db7: reader opened midway through the leader writes.
+  sqlite3 db7 test.db2
+  set ii 0
+  foreach w $::lWrite {
+    incr ii
+    set res [hct_write_leader db2 $w]
+    uplevel [list do_test $tn.5.$ii [list lindex $res 0] SQLITE_OK]
+    uplevel [list do_execsql_test -db db2 $tn.6.$ii $sql $E($ii)]
+    if {$ii==2} {
+      db7 eval BEGIN
+      uplevel [list do_execsql_test -db db7 $tn.7 $sql $E(2)]
+    }
+  }
+  set nWrite $ii
+
+  # All readers still see their original snapshots.
+  uplevel [list do_test $tn.8 [list db3 eval $sql] $before]
+  uplevel [list do_execsql_test -db db5 $tn.9 $sql $E(0)]
+  uplevel [list do_execsql_test -db db6 $tn.10 $sql $E(0)]
+  uplevel [list do_execsql_test -db db7 $tn.11 $sql $E(2)]
+  foreach d {db3 db5 db6 db7} { $d eval COMMIT }
+
+  # And new read transactions see the latest.
+  foreach d {db3 db5 db6 db7} {
+    uplevel [list do_execsql_test -db $d $tn.12.$d $sql $E($nWrite)]
+  }
+
+  set nJ [expr [llength $lContig] + $nWrite]
+  uplevel [list do_execsql_test -db db2 $tn.13 {
+    SELECT count(*), min(cid), max(cid) FROM hct_journal
+  } [list $nJ 1 $nJ]]
+
+  # Crash and restart.
+  hct_copy_db test.db2 test.db3
+  sqlite3 db8 test.db3
+  uplevel [list do_execsql_test -db db8 $tn.14 $sql $E($nWrite)]
+  uplevel [list do_execsql_test -db db8 $tn.15 {
+    SELECT count(*), min(cid), max(cid) FROM hct_journal
+  } [list $nJ 1 $nJ]]
+  uplevel [list do_execsql_test -db db8 $tn.16 {PRAGMA integrity_check} ok]
+
+  foreach d {db2 db3 db5 db6 db7 db8} { $d close }
+}
+
+do_rb_leader_test 5.1 {2 3 4 5 6 7 11 9 10}
+do_rb_leader_test 5.2 {2 3 4 5 6 7 8 9 10 11 12 14}
+do_rb_leader_test 5.3 {2 10 9 8 7 6 5 4}
+do_rb_leader_test 5.4 {2 3 4 5 6 7 8 9 10 11 12 13 14}
+
+finish_test

@@ -14,8 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	"modernc.org/sqlite"
-	sqlite3 "modernc.org/sqlite/lib"
+	"github.com/litesql/sqlite"
+	sqlite3 "github.com/litesql/sqlite/lib"
 )
 
 // A write to the log that fails after any number of its bytes, through SQL:

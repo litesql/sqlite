@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	sqlite3 "modernc.org/sqlite/lib"
+	sqlite3 "github.com/litesql/sqlite/lib"
 )
 
 func registerOver(t testing.TB, base string, key []byte) string {

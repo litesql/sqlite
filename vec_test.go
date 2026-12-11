@@ -9,7 +9,7 @@ import (
 	"math"
 	"testing"
 
-	_ "modernc.org/sqlite/vec"
+	_ "github.com/litesql/sqlite/vec"
 )
 
 func TestVec(t *testing.T) {

@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-package sqlite // import "modernc.org/sqlite"
+package sqlite // import "github.com/litesql/sqlite"
 
 import (
 	"context"
@@ -21,9 +21,9 @@ import (
 	"time"
 	"unsafe"
 
+	sqlite3 "github.com/litesql/sqlite/lib"
 	"modernc.org/libc"
 	"modernc.org/libc/sys/types"
-	sqlite3 "modernc.org/sqlite/lib"
 )
 
 var (
@@ -462,7 +462,7 @@ func applyQueryParams(c *conn, query string, defensive bool) error {
 
 	if v := q.Get("_txlock"); v != "" {
 		lower := strings.ToLower(v)
-		if lower != "deferred" && lower != "immediate" && lower != "exclusive" {
+		if lower != "deferred" && lower != "immediate" && lower != "exclusive" && lower != "concurrent" {
 			return fmt.Errorf("unknown _txlock %q", v)
 		}
 		c.beginMode = v

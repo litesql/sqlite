@@ -1,0 +1,317 @@
+# 2026 October 17
+#
+# The author disclaims copyright to this source code.  In place of
+# a legal notice, here is a blessing:
+#
+#    May you do good and not evil.
+#    May you find forgiveness for yourself and forgive others.
+#    May you share freely, never taking more than you give.
+#
+#*************************************************************************
+# This file implements regression tests for SQLite library.
+#
+# Test that readers of a FOLLOWER mode database always see consistent
+# snapshots while a writer is committing transactions using
+# sqlite3_hct_journal_follower_commit().
+#
+# 1. Create a table with an index on it, put the db in FOLLOWER mode.
+#
+# 2. One writer thread repeatedly uses follower_commit() to write a
+#    transaction that inserts nRow rows, then a transaction that deletes
+#    them all again.
+#
+# 3. nReader reader threads repeatedly run a query that scans the index
+#    and looks up each corresponding table row. If a reader ever sees
+#    an index entry for which there is no table entry, the query fails
+#    with SQLITE_CORRUPT.
+#
+
+set testdir [file dirname $argv0]
+source $testdir/tester.tcl
+source $testdir/hct_common.tcl
+set testprefix hct_journalthread2
+
+set nReader 4
+set nMs  5000
+set nRow 20
+
+hct_reset_db
+
+do_execsql_test 1.0 {
+  CREATE TABLE t1(a INTEGER PRIMARY KEY, b, c);
+  CREATE INDEX i1 ON t1(b);
+}
+do_test 1.1 {
+  catch_hct_journal_init db
+} {0 {}}
+do_test 1.2 {
+  sqlite3_hct_journal_setmode db FOLLOWER
+} {SQLITE_OK}
+
+# Program for the writer thread. Returns the number of transactions
+# committed.
+#
+proc writer_program {nMs nRow} {
+  return [string map [list %MS% $nMs %ROW% $nRow] {
+    sqlite3 dbW test.db
+    set cid [dbW one {SELECT max(cid) FROM hct_journal}]
+
+    set ins {
+      WITH s(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM s WHERE i<%ROW%)
+      INSERT INTO t1 SELECT i, i, randomblob(20) FROM s;
+    }
+    set del { DELETE FROM t1 }
+
+    set nCommit 0
+    set end_of_time [expr [clock_milliseconds] + %MS%]
+    while {[clock_milliseconds]<$end_of_time} {
+      foreach sql [list $ins $del] {
+        incr cid
+        dbW eval BEGIN
+        dbW eval $sql
+        set rc [sqlite3_hct_journal_follower_commit dbW $sql $cid [expr $cid-1]]
+        if {$rc!="SQLITE_OK"} {
+          error "writer: rc=$rc cid=$cid err=[sqlite3_errmsg dbW]"
+        }
+        incr nCommit
+      }
+    }
+
+    dbW close
+    set nCommit
+  }]
+}
+
+# Program for each reader thread. Returns an error if a query ever fails
+# or returns an inconsistent result.
+#
+proc reader_program {nMs nRow} {
+  return [string map [list %MS% $nMs %ROW% $nRow] {
+    sqlite3 dbR test.db
+
+    set nQuery 0
+    set end_of_time [expr [clock_milliseconds] + %MS%]
+    while {[clock_milliseconds]<$end_of_time} {
+      # Scan index i1, then seek to each table row to read column c.
+      set rc [catch {
+        dbR one { SELECT count(c) FROM t1 INDEXED BY i1 WHERE b>0 }
+      } res]
+      if {$rc} {
+        error "reader: query $nQuery: $res ([sqlite3_errcode dbR])"
+      }
+      if {$res!=0 && $res!=%ROW%} {
+        error "reader: query $nQuery: inconsistent count $res"
+      }
+      incr nQuery
+    }
+
+    dbR close
+    set nQuery
+  }]
+}
+
+do_test "2.0.(1 writer + $nReader readers for ${nMs} ms)" {
+  sqlthread spawn TH(w) [writer_program $nMs $nRow]
+  for {set ii 0} {$ii<$nReader} {incr ii} {
+    sqlthread spawn TH($ii) [reader_program $nMs $nRow]
+  }
+  if {[info exists TH(w)]==0} { vwait TH(w) }
+  for {set ii 0} {$ii<$nReader} {incr ii} {
+    if {[info exists TH($ii)]==0} { vwait TH($ii) }
+  }
+} {}
+
+do_test 2.1 {
+  set res $TH(w)
+  if {[string is integer -strict $res]} { set res "" }
+  set res
+} {}
+
+for {set ii 0} {$ii<$nReader} {incr ii} {
+  do_test 2.2.$ii {
+    set res $TH($ii)
+    if {[string is integer -strict $res]} { set res "" }
+    set res
+  } {}
+}
+
+#-------------------------------------------------------------------------
+# Similar to the above, but with nWriter writer threads, each committing
+# transactions using sqlite3_hct_journal_follower_commit(). Writer W 
+# only ever modifies rows for which (W==(rowid % nWriter)). CID values 
+# are assigned statically - the J'th transaction written by writer W 
+# (starting at J=0) is assigned CID:
+#
+#     $iBase + 1 + W + J*nWriter
+#
+# where $iBase is the largest CID in the journal when the test starts.
+# Even numbered transactions (J%2==0) insert nRow rows, odd numbered 
+# transactions delete them again. This means that, given the CID of a
+# snapshot, the contents of table t1 is known.
+#
+# A single reader thread repeatedly counts the rows belonging to each 
+# writer by scanning index i1 and reading a column from each table row.
+# The snapshot used by the query is bracketed by calls to 
+# sqlite3_hct_journal_snapshot() made before and after it. The reader 
+# reports an error if a query fails (e.g. with SQLITE_CORRUPT) or if the
+# number of rows for each writer does not match any snapshot in the 
+# bracketed range.
+#
+set nWriter 4
+set nMs  5000
+set nRow 20
+
+hct_reset_db
+do_execsql_test 3.0 {
+  CREATE TABLE t1(a INTEGER PRIMARY KEY, b, c);
+  CREATE INDEX i1 ON t1(b);
+}
+do_test 3.1 {
+  catch_hct_journal_init db
+} {0 {}}
+do_test 3.2 {
+  sqlite3_hct_journal_setmode db FOLLOWER
+} {SQLITE_OK}
+set iBase [db one {SELECT max(cid) FROM hct_journal}]
+
+# Program for writer thread $iWriter. Returns the number of transactions
+# committed.
+#
+proc mwriter_program {nMs nRow nWriter iWriter iBase} {
+  return [string map [list \
+      %MS% $nMs %ROW% $nRow %NWRITER% $nWriter %W% $iWriter %BASE% $iBase
+  ] {
+    sqlite3 dbW test.db
+
+    set ins {
+      WITH s(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM s WHERE i<%ROW%)
+      INSERT INTO t1 
+        SELECT i*%NWRITER%+%W%, i*%NWRITER%+%W%, randomblob(20) FROM s;
+    }
+    set del { DELETE FROM t1 WHERE (a % %NWRITER%)=%W% }
+
+    set nCommit 0
+    set end_of_time [expr [clock_milliseconds] + %MS%]
+    while {[clock_milliseconds]<$end_of_time} {
+      set cid [expr %BASE% + 1 + %W% + $nCommit*%NWRITER%]
+      set sql [expr {($nCommit % 2) ? $del : $ins}]
+
+      # Wait until the snapshot includes this writer's previous 
+      # transaction. Otherwise this transaction will not see the effects
+      # of that one.
+      set prev [expr $cid - %NWRITER%]
+      while {1} {
+        set snapshot [sqlite3_hct_journal_snapshot dbW]
+        if {$snapshot>=$prev} break
+        if {[clock_milliseconds]>$end_of_time} break
+      }
+      if {$snapshot<$prev} break
+
+      dbW eval BEGIN
+      dbW eval $sql
+      set rc [sqlite3_hct_journal_follower_commit dbW $sql $cid $snapshot]
+      if {$rc!="SQLITE_OK"} {
+        error "writer %W%: rc=$rc cid=$cid err=[sqlite3_errmsg dbW]"
+      }
+      incr nCommit
+    }
+
+    dbW close
+    set nCommit
+  }]
+}
+
+# Program for the reader thread. Returns the number of queries run, or
+# an error if a query fails or returns an inconsistent result.
+#
+proc mreader_program {nMs nRow nWriter iBase} {
+  return [string map [list \
+      %MS% $nMs %ROW% $nRow %NWRITER% $nWriter %BASE% $iBase
+  ] {
+    sqlite3 dbR test.db
+
+    # Return the expected number of rows for writer $w in snapshot $snap.
+    proc expected {snap w} {
+      set nTrans 0
+      if {$snap >= %BASE%+1+$w} {
+        set nTrans [expr (($snap - (%BASE%+1+$w)) / %NWRITER%) + 1]
+      }
+      expr {($nTrans % 2) ? %ROW% : 0}
+    }
+
+    set nQuery 0
+    set end_of_time [expr [clock_milliseconds] + %MS%]
+    while {[clock_milliseconds]<$end_of_time} {
+      unset -nocomplain cnt
+
+      # The query reads from a snapshot somewhere between $lo and $hi,
+      # inclusive.
+      set lo [sqlite3_hct_journal_snapshot dbR]
+      set rc [catch {
+        dbR eval {
+          SELECT (a % %NWRITER%) AS w, count(c) AS n 
+          FROM t1 INDEXED BY i1 WHERE b>0 GROUP BY 1
+        } {
+          set cnt($w) $n
+        }
+      } res]
+      set hi [sqlite3_hct_journal_snapshot dbR]
+      if {$rc} {
+        error "reader: query $nQuery: $res ([sqlite3_errcode dbR])"
+      }
+
+      # Check that the number of rows for each writer matches some 
+      # snapshot between $lo and $hi.
+      set lRes [list]
+      for {set w 0} {$w<%NWRITER%} {incr w} {
+        set n 0
+        if {[info exists cnt($w)]} { set n $cnt($w) }
+        lappend lRes $n
+      }
+      set bOk 0
+      for {set snap $lo} {$bOk==0 && $snap<=$hi} {incr snap} {
+        set lExp [list]
+        for {set w 0} {$w<%NWRITER%} {incr w} {
+          lappend lExp [expected $snap $w]
+        }
+        if {$lExp==$lRes} { set bOk 1 }
+      }
+      if {$bOk==0} {
+        error "reader: query $nQuery: snapshot range $lo..$hi,\
+               rows per writer: $lRes"
+      }
+      incr nQuery
+    }
+
+    dbR close
+    set nQuery
+  }]
+}
+
+unset -nocomplain TH
+do_test "4.0.($nWriter writers + 1 reader for ${nMs} ms)" {
+  for {set ii 0} {$ii<$nWriter} {incr ii} {
+    sqlthread spawn TH($ii) [mwriter_program $nMs $nRow $nWriter $ii $iBase]
+  }
+  sqlthread spawn TH(r) [mreader_program $nMs $nRow $nWriter $iBase]
+  for {set ii 0} {$ii<$nWriter} {incr ii} {
+    if {[info exists TH($ii)]==0} { vwait TH($ii) }
+  }
+  if {[info exists TH(r)]==0} { vwait TH(r) }
+} {}
+
+for {set ii 0} {$ii<$nWriter} {incr ii} {
+  do_test 4.1.$ii {
+    set res $TH($ii)
+    if {[string is integer -strict $res]} { set res "" }
+    set res
+  } {}
+}
+do_test 4.2 {
+  set res $TH(r)
+  if {[string is integer -strict $res]} { set res "" }
+  set res
+} {}
+
+
+finish_test

@@ -1,0 +1,200 @@
+# 2018 Dec 28
+#
+# The author disclaims copyright to this source code.  In place of
+# a legal notice, here is a blessing:
+#
+#    May you do good and not evil.
+#    May you find forgiveness for yourself and forgive others.
+#    May you share freely, never taking more than you give.
+#
+#***********************************************************************
+#
+# This file contains fault injection tests designed to test the concurrent
+# transactions feature.
+#
+
+set testdir [file dirname $argv0]
+source $testdir/tester.tcl
+source $testdir/malloc_common.tcl
+set testprefix concfault3
+
+ifcapable !concurrent {
+  finish_test
+  return
+}
+
+do_execsql_test 1.0 {
+  PRAGMA journal_mode = wal2;
+  CREATE TABLE t1(a INTEGER PRIMARY KEY, b TEXT UNIQUE);
+  INSERT INTO t1 VALUES
+    (1, 'one'), (2, 'two'), (3, 'three'),
+    (4, 'four'), (5, 'five'), (6, 'six');
+} {wal2}
+
+faultsim_save_and_close
+
+set res [list                        \
+  2 read 2 4                         \
+  2 read 7 7                         \
+  3 read ('seven') ('seven')         \
+  3 read ('two')- ('two')+           \
+  2 insert 7 (NULL,'seven')          \
+  3 insert ('seven',7) {}            \
+]
+
+do_faultsim_test 1.1 -prep {
+  sqlite3 db test.db
+  execsql {
+    SELECT * FROM t1;
+    BEGIN CONCURRENT;
+      SELECT * FROM t1 WHERE b='two';
+      SELECT * FROM t1 WHERE a BETWEEN 2 AND 3;
+      INSERT INTO t1 VALUES(7, 'seven');
+  }
+} -body {
+  execsql { SELECT * FROM sqlite_concurrent(1) }
+} -test {
+  faultsim_test_result [list 0 $::res] \
+    {1 {unable to open a temporary database file for storing temporary tables}}
+
+  catchsql { ROLLBACK }
+}
+
+set res [list 3 read ()- (X'ABCDEF')-]
+
+do_faultsim_test 1.2 -prep {
+  sqlite3 db test.db
+  execsql {
+    SELECT * FROM t1;
+    BEGIN CONCURRENT;
+      SELECT * FROM t1 WHERE b < X'ABCDEF' ORDER BY b DESC;
+  }
+} -body {
+  execsql { SELECT * FROM sqlite_concurrent(1) }
+} -test {
+  faultsim_test_result [list 0 $::res] \
+    {1 {unable to open a temporary database file for storing temporary tables}}
+  catchsql { ROLLBACK }
+}
+
+set res [list 3 read ('one')- ('three',3) 3 read ('one')- ('three',3)]
+
+do_faultsim_test 1.3 -prep {
+  sqlite3 db test.db
+  execsql {
+    SELECT * FROM t1;
+    BEGIN CONCURRENT;
+  }
+} -body {
+  execsql { 
+    WITH x(i) AS (SELECT 1 UNION ALL SELECT 2) 
+      SELECT * FROM x CROSS JOIN t1 WHERE b BETWEEN 'one' and 'six';
+  }
+  execsql { 
+    SELECT * FROM sqlite_concurrent;
+  }
+} -test {
+  faultsim_test_result [list 0 $::res] [list 0 {}] \
+    {1 {unable to open a temporary database file for storing temporary tables}}
+  catchsql { ROLLBACK }
+}
+
+set res [list 3 read ('four')- ('four')+]
+
+do_faultsim_test 1.4 -prep {
+  sqlite3 db test.db
+  execsql {
+    SELECT * FROM t1;
+    BEGIN CONCURRENT;
+  }
+} -body {
+  execsql { SELECT * FROM t1 WHERE b='four'; }
+  execsql { SELECT * FROM sqlite_concurrent; }
+} -test {
+  faultsim_test_result [list 0 $::res] [list 0 {}] \
+    {1 {unable to open a temporary database file for storing temporary tables}}
+  catchsql { ROLLBACK }
+}
+
+set res [list                         \
+  2 read 7 7                          \
+  3 read ('seven') ('seven')          \
+  2 insert 7 (NULL,'seven')           \
+  3 insert ('seven',7) {}             \
+]
+
+do_faultsim_test 1.4 -prep {
+  sqlite3 db test.db
+  execsql {
+    SELECT * FROM t1;
+    BEGIN CONCURRENT;
+  }
+} -body {
+  execsql { INSERT INTO t1 VALUES(7, 'seven') }
+  execsql { SELECT * FROM sqlite_concurrent; }
+} -test {
+  faultsim_test_result [list 0 $::res] [list 0 {}] \
+    {1 {unable to open a temporary database file for storing temporary tables}}
+  catchsql { ROLLBACK }
+}
+
+set res [list                         \
+  2 read 5 5                          \
+  3 read ('five')- ('five')+          \
+  3 delete ('five',5) {}              \
+  2 delete 5 {}                       \
+]
+
+do_faultsim_test 1.5 -prep {
+  sqlite3 db test.db
+  execsql {
+    SELECT * FROM t1;
+    BEGIN CONCURRENT;
+  }
+} -body {
+  execsql { DELETE FROM t1 WHERE b='five' }
+  execsql { SELECT * FROM sqlite_concurrent; }
+} -test {
+  faultsim_test_result [list 0 $::res] [list 0 {}] \
+    {1 {unable to open a temporary database file for storing temporary tables}}
+  catchsql { ROLLBACK }
+}
+
+do_faultsim_test 1.6 -prep {
+  sqlite3 db test.db
+  execsql {
+    SELECT * FROM t1;
+    BEGIN CONCURRENT;
+  }
+} -body {
+  execsql { DELETE FROM t1 WHERE b='five' }
+  execsql { SELECT * FROM sqlite_concurrent; }
+} -test {
+  faultsim_test_result [list 0 $::res] [list 0 {}] \
+    {1 {unable to open a temporary database file for storing temporary tables}}
+  catchsql { ROLLBACK }
+}
+
+do_faultsim_test 1.7 -prep {
+  faultsim_restore_and_reopen
+  sqlite3 db2 test.db
+  execsql {
+    BEGIN CONCURRENT;
+      INSERT INTO t1 VALUES(0, 'zero');
+      DELETE FROM t1 WHERE a=4;
+  }
+  execsql {
+    BEGIN CONCURRENT;
+      INSERT INTO t1 VALUES(7, 'seven');
+    COMMIT;
+  } db2
+} -body {
+  execsql COMMIT
+} -test {
+  faultsim_test_result [list 0 {}] \
+    {1 {unable to open a temporary database file for storing temporary tables}}
+  catchsql ROLLBACK
+}
+
+finish_test
+

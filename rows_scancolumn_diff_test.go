@@ -4,7 +4,7 @@
 
 //go:build go1.27
 
-package sqlite // import "modernc.org/sqlite"
+package sqlite // import "github.com/litesql/sqlite"
 
 import (
 	"context"

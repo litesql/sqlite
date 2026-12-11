@@ -20,8 +20,8 @@
 // Typical use:
 //
 //	import (
-//	    "modernc.org/sqlite"
-//	    "modernc.org/sqlite/pcache"
+//	    "github.com/litesql/sqlite"
+//	    "github.com/litesql/sqlite/pcache"
 //	)
 //
 //	func init() {
@@ -48,9 +48,9 @@ import (
 	"sync/atomic"
 	"unsafe"
 
+	"github.com/litesql/sqlite"
 	"modernc.org/libc"
 	"modernc.org/libc/sys/types"
-	"modernc.org/sqlite"
 )
 
 // Pool is the factory side of the [sqlite.PageCache] contract. It is

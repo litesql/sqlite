@@ -1,4 +1,4 @@
-module modernc.org/sqlite
+module github.com/litesql/sqlite
 
 go 1.26.0
 

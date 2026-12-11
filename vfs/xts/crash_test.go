@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"modernc.org/sqlite/vfs"
+	"github.com/litesql/sqlite/vfs"
 )
 
 // The transaction the crash tests interrupt, as in the tests of package vfs:

@@ -1,0 +1,90 @@
+# 2026 July 09
+#
+# The author disclaims copyright to this source code.  In place of
+# a legal notice, here is a blessing:
+#
+#    May you do good and not evil.
+#    May you find forgiveness for yourself and forgive others.
+#    May you share freely, never taking more than you give.
+#
+#*************************************************************************
+# 
+
+set testdir [file dirname $argv0]
+source $testdir/tester.tcl
+set testprefix hct_begin1
+
+# Setup for logging 
+db close
+sqlite3_shutdown
+test_sqlite3_log log
+
+set ::log [list]
+proc log {args} {
+  if {[string match *conflict* $args]} {
+    lappend ::log $args
+  }
+}
+
+hct_reset_db
+
+do_execsql_test 1.0 {
+  CREATE TABLE t1(a INTEGER PRIMARY KEY, b TEXT);
+  INSERT INTO t1 VALUES(1, 'one');
+  INSERT INTO t1 VALUES(3, 'three');
+  CREATE INDEX t1b ON t1(b);
+}
+
+sqlite3 db2 test.db
+
+do_execsql_test 1.1 {
+  BEGIN CONCURRENT;
+    SELECT b FROM t1 ORDER BY 1;
+} {one three}
+
+do_test 1.2 {
+  execsql { INSERT INTO t1 VALUES(2, 'two %s%d%s%d%s%d'); } db2
+} {}
+
+do_execsql_test 1.3 {
+    SELECT b FROM t1 ORDER BY 1;
+    INSERT INTO t1 VALUES(4, 'four');
+} {one three}
+
+do_catchsql_test 1.4 {
+  COMMIT;
+} {1 {database is locked}}
+
+do_test 1.5 {
+  lindex $::log end
+} {SQLITE_BUSY_SNAPSHOT {read/write conflict on index t1.t1b (root=34), key=('two %s%d%s%d%s%d',2), conflicting=(5) (mytid=6)}}
+execsql ROLLBACK
+
+
+do_execsql_test 1.6 {
+  BEGIN CONCURRENT;
+    SELECT b FROM t1 ORDER BY 1;
+} {one three {two %s%d%s%d%s%d}}
+
+do_test 1.7 {
+  execsql { DELETE FROM t1 WHERE a=2 } db2
+} {}
+
+do_execsql_test 1.8 {
+    SELECT b FROM t1 ORDER BY 1;
+    INSERT INTO t1 VALUES(5, 'five');
+} {one three {two %s%d%s%d%s%d}}
+
+do_catchsql_test 1.9 {
+  COMMIT;
+} {1 {database is locked}}
+
+do_test 1.10 {
+  lindex $::log end
+} {SQLITE_BUSY_SNAPSHOT {read/write conflict on index t1.t1b (root=34), key=('two %s%d%s%d%s%d',2), conflicting=(7) (mytid=0)}}
+execsql ROLLBACK
+
+finish_test
+
+
+

@@ -652,7 +652,7 @@ func viaOf(path string, req map[string][]string) string {
 
 	var s []string
 	for _, w := range v {
-		if w == "modernc.org/sqlite" {
+		if w == "github.com/litesql/sqlite" {
 			s = append(s, "`go.mod`")
 			continue
 		}

@@ -10,7 +10,7 @@ import (
 
 	"modernc.org/libc"
 	"modernc.org/libc/sys/types"
-	"modernc.org/sqlite/lib"
+	"github.com/litesql/sqlite/lib"
 )
 
 var _ = math.Pi

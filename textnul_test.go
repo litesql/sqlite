@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-package sqlite // import "modernc.org/sqlite"
+package sqlite // import "github.com/litesql/sqlite"
 
 import (
 	"database/sql"
@@ -13,7 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"modernc.org/sqlite/vtab"
+	"github.com/litesql/sqlite/vtab"
 )
 
 // The TEXT values the tests below pass around: with a NUL in the middle, at

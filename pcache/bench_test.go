@@ -11,8 +11,8 @@ import (
 	"runtime"
 	"testing"
 
-	"modernc.org/sqlite"
-	"modernc.org/sqlite/pcache"
+	"github.com/litesql/sqlite"
+	"github.com/litesql/sqlite/pcache"
 )
 
 // BenchmarkPoolBoundedCache exercises the workload from the SQLite

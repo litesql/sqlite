@@ -1,0 +1,129 @@
+# 2026 December 10
+#
+# The author disclaims copyright to this source code.  In place of
+# a legal notice, here is a blessing:
+#
+#    May you do good and not evil.
+#    May you find forgiveness for yourself and forgive others.
+#    May you share freely, never taking more than you give.
+#
+#*************************************************************************
+#
+# Tests for seeking a cursor when the child page that the seek would
+# descend into has been marked as EVICTED, and it is the leftmost child of
+# its parent. In this case the cursor seeks to the parent's left-hand peer
+# (see hctDbCsrGoLeft()).
+#
+# For intkey tables, if the last key on the left-hand peer is one less
+# than the first key on the parent, that seek finds an exact match. This
+# used to cause an assert() to fail.
+#
+
+set testdir [file dirname $argv0]
+source $testdir/tester.tcl
+source $testdir/hct_common.tcl
+set testprefix hct_goleft1
+
+#-------------------------------------------------------------------------
+# Deterministic test. With 1024 byte pages and 600 byte records, each leaf
+# holds a single row. So the FP keys of adjacent leaves are consecutive
+# integers, and the last key on any parent node is one less than the first
+# key on its right-hand peer.
+#
+hct_reset_db
+do_execsql_test 1.0 {
+  PRAGMA page_size = 1024;
+  CREATE TABLE t1(a INTEGER PRIMARY KEY, b BLOB);
+  WITH s(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM s WHERE i<1000)
+  INSERT INTO t1 SELECT i, randomblob(600) FROM s;
+}
+
+# Find the second node at height 1 (P) and its leftmost child (C0).
+set root [db one {SELECT rootpage FROM sqlite_schema WHERE name='t1'}]
+set node $root
+while {[set child [hct_leftmost_child db $node]]!=""} {
+  set level1 $node
+  set node $child
+}
+set P [hct_peer db $level1]
+set C0 [hct_leftmost_child db $P]
+set k [db one {
+  SELECT ikey FROM hctentry, hctpgmap
+  WHERE slot=$C0 AND pgno=value AND entry=0
+}]
+
+do_test 1.1 {
+  list [expr {$P!=0}] [expr {$k>1}]
+} {1 1}
+
+# Mark C0 as evicted, as if some writer were in the process of merging it
+# into its left-hand peer.
+do_execsql_test 1.2 {
+  UPDATE hctpgmap SET logical_evicted=1 WHERE slot=$C0;
+}
+
+do_execsql_test 1.3 {
+  SELECT a, length(b) FROM t1 WHERE a=$k;
+} [list $k 600]
+
+do_execsql_test 1.4 {
+  SELECT a FROM t1 WHERE a BETWEEN $k-1 AND $k+1;
+} [list [expr $k-1] $k [expr $k+1]]
+
+do_execsql_test 1.5 {
+  SELECT count(*) FROM t1;
+} 1000
+
+#-------------------------------------------------------------------------
+# Multi-threaded version. Several threads update random rows of a small
+# intkey table with records of random sizes, so that leaves are constantly
+# split and merged while other threads are seeking cursors (both for
+# reading and for validation of BEGIN CONCURRENT transactions).
+#
+ifcapable threadsafe {
+  hct_reset_db
+  do_execsql_test 2.0 {
+    PRAGMA page_size = 1024;
+    CREATE TABLE t1(a INTEGER PRIMARY KEY, b BLOB);
+    WITH s(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM s WHERE i<200)
+    INSERT INTO t1 SELECT i, randomblob(20) FROM s;
+  }
+
+  set nThread 4
+  set nMs 2000
+  set prg [string map [list %NMS% $nMs] {
+    sqlite3 dbX file:test.db?hctree=1 -uri 1
+    set end [expr [clock milliseconds] + %NMS%]
+    set nCommit 0
+    while {[clock milliseconds] < $end} {
+      dbX eval { BEGIN CONCURRENT }
+      for {set k 0} {$k<2} {incr k} {
+        set a [expr 1 + int(rand()*200)]
+        set sz [expr 10 + int(rand()*400)]
+        dbX eval { UPDATE t1 SET b=randomblob($sz) WHERE a=$a }
+      }
+      if {[catch { dbX eval COMMIT }]} {
+        catch { dbX eval ROLLBACK }
+      } else {
+        incr nCommit
+      }
+    }
+    dbX close
+    expr {$nCommit>0 ? "ok" : "no commits"}
+  }]
+
+  for {set i 0} {$i<$nThread} {incr i} {
+    sqlthread spawn TH($i) $prg
+  }
+  for {set i 0} {$i<$nThread} {incr i} {
+    if {![info exists TH($i)]} { vwait TH($i) }
+    do_test 2.1.$i { set TH($i) } ok
+  }
+
+  do_execsql_test 2.2 {
+    PRAGMA integrity_check;
+    SELECT count(*) FROM t1;
+  } {ok 200}
+}
+
+finish_test

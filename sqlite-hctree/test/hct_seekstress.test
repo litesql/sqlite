@@ -1,0 +1,198 @@
+# 2026 October 7
+#
+# The author disclaims copyright to this source code.  In place of
+# a legal notice, here is a blessing:
+#
+#    May you do good and not evil.
+#    May you find forgiveness for yourself and forgive others.
+#    May you share freely, never taking more than you give.
+#
+#*************************************************************************
+# Randomized stress test for concurrent commits. Several connections run
+# BEGIN CONCURRENT transactions against a table and UNIQUE index modelled
+# on the reportNameValuePairs schema, with commits broken into steps and
+# interleaved using [sqlite_hct_mtcommit]. Reader connections check that
+# forward seeks on the index agree with a full scan of the same snapshot.
+# Finally, PRAGMA integrity_check is run.
+#
+# Environment variables SEED, NITER, NKEY and PAD may be used to vary the
+# test. If CHECKFROM is set, PRAGMA integrity_check is also run before
+# each iteration from iteration $CHECKFROM onwards.
+#
+
+set testdir [file dirname $argv0]
+source $testdir/tester.tcl
+set testprefix hct_seekstress
+
+set NITER  [expr {[info exists ::env(NITER)] ? $::env(NITER) : 2000}]
+set SEED   [expr {[info exists ::env(SEED)] ? $::env(SEED) : 1}]
+set NKEY   [expr {[info exists ::env(NKEY)] ? $::env(NKEY) : 400}]
+set PAD    [expr {[info exists ::env(PAD)] ? $::env(PAD) : 40}]
+expr srand($SEED)
+proc rnd {n} { expr {int(rand()*$n)} }
+set NAMES {chatType invoiceReceiver parentReportID type zzz}
+
+hct_reset_db
+execsql {
+  CREATE TABLE p(reportID INTEGER NOT NULL, name TEXT NOT NULL, value TEXT NOT NULL);
+  CREATE UNIQUE INDEX pi ON p(reportID, name);
+  CREATE TABLE t2(a INTEGER PRIMARY KEY, b);
+  INSERT INTO p VALUES(0, 'maxRowID', 1);
+}
+execsql BEGIN
+for {set i 1} {$i<$NKEY} {incr i 2} {
+  execsql { INSERT INTO p VALUES($i, 'chatType', printf('%.*c', $PAD, 'x')) }
+}
+execsql COMMIT
+
+set NW 4
+set NR 3
+for {set i 0} {$i<$NW} {incr i} { sqlite3 w$i test.db ; set wstate($i) idle }
+if {[info exists ::env(WLOG)]} { for {set i 0} {$i<$NW} {incr i} { w$i eval { PRAGMA hct_extra_write_logging=2 } } }
+for {set i 0} {$i<$NR} {incr i} { sqlite3 r$i test.db ; set rstate($i) idle }
+set ::lastaction {} ; set ::hist {} ; set nErr 0 ; set nCommit 0 ; set nFail 0 ; set nCheck 0
+
+proc wlog {db sql} { lappend ::wsql($db) $sql ; lappend ::hist "$db: $sql" }
+proc writer_ops {db} {
+  global NKEY NAMES PAD
+  set ::wsql($db) {}
+  set n [expr 1+[rnd 4]]
+  for {set j 0} {$j<$n} {incr j} {
+    set k [expr 1+[rnd [expr $NKEY-1]]]
+    set nm [lindex $NAMES [rnd [llength $NAMES]]]
+    switch [rnd 4] {
+      0 { wlog $db "INSERT OR REPLACE ($k,$nm)" ; $db eval { INSERT OR REPLACE INTO p VALUES($k, $nm, printf('%.*c', $PAD, 'y')) } }
+      1 { wlog $db "DELETE ($k,$nm) changes=[$db eval {DELETE FROM p WHERE reportID=$k AND name=$nm; SELECT changes()}]" }
+      2 { wlog $db "DELETE ($k,visibility) changes=[$db eval {DELETE FROM p WHERE reportID=$k AND name='visibility'; SELECT changes()}]" }
+      3 { $db eval { SELECT count(*) FROM t2 } }
+    }
+  }
+  if {[rnd 4]} { wlog $db "UPDATE maxRowID" ; $db eval { UPDATE p SET value=value+1 WHERE reportID=0 AND name='maxRowID' } }
+}
+
+proc reader_check {db iter} {
+  global NKEY nErr nCheck
+  set all [$db eval { SELECT reportID, name FROM p ORDER BY reportID, name }]
+  for {set c 0} {$c<20} {incr c} {
+    set x [rnd $NKEY]
+    set exp {}
+    foreach {a n} $all {
+      if {$a>$x || ($a==$x && [string compare $n visibility]>=0)} {
+        set exp [list $a $n] ; break
+      }
+    }
+    set got [$db eval {
+      SELECT reportID, name FROM p WHERE (reportID, name)>=($x, 'visibility')
+      ORDER BY reportID, name LIMIT 1
+    }]
+    set got2 [$db eval {
+      SELECT reportID, name FROM p WHERE reportID=$x AND name='visibility'
+    }]
+    incr nCheck
+    if {$got ne $exp || $got2 ne ""} {
+      incr nErr
+      if {$nErr<10} { puts "MISMATCH iter=$iter db=$db x=$x got=$got exp=$exp got2=$got2" }
+    }
+  }
+}
+
+set CHECKFROM [expr {[info exists ::env(CHECKFROM)] ? $::env(CHECKFROM) : -1}]
+for {set iter 0} {$iter<$NITER} {incr iter} {
+  if {$CHECKFROM>=0 && $iter>=$CHECKFROM} {
+    set ic [execsql { PRAGMA integrity_check }]
+    if {$ic ne "ok"} { puts "INTEGRITY FAIL before iter $iter: $ic" ; foreach h [lrange $::hist end-60 end] { puts "  $h" } ; puts "STATES: [array get wstate]" ;
+      puts "SCAN269: [execsql { SELECT reportID, name, rowid FROM p INDEXED BY pi WHERE reportID BETWEEN 266 AND 272 }]"
+      puts "EQ269: [execsql { SELECT rowid FROM p INDEXED BY pi WHERE reportID=269 AND name='chatType' }]"
+      puts "TBL269: [execsql { SELECT reportID, name, rowid FROM p NOT INDEXED WHERE reportID BETWEEN 266 AND 272 }]"
+      puts "ALLIDX: [execsql { SELECT count(*) FROM p INDEXED BY pi WHERE reportID>=0 }] ALLTBL: [execsql { SELECT count(*) FROM p NOT INDEXED }]"
+      execsql { PRAGMA hct_extra_logging=2 }
+      execsql { SELECT rowid FROM p INDEXED BY pi WHERE reportID=269 AND name='chatType' }
+      set fd [open eqlog.txt w] ; foreach l [execsql { PRAGMA hct_log }] { puts $fd $l } ; close $fd
+      execsql { PRAGMA hct_extra_logging=0 }
+      if {[regexp {row ([0-9]+) missing} $ic -> rid]} {
+        set r [execsql { SELECT rowid, reportID, name FROM p WHERE rowid=$rid }]
+        puts "ROW: $r"
+        set k [lindex $r 1]
+        puts "IDX near: [execsql { SELECT reportID, name, rowid FROM p INDEXED BY pi WHERE reportID BETWEEN $k-1 AND $k+1 }]"
+        puts "TBL near: [execsql { SELECT reportID, name, rowid FROM p NOT INDEXED WHERE reportID BETWEEN $k-1 AND $k+1 }]"
+        set nm [lindex $r 2]
+        puts "EQ: [execsql { SELECT rowid FROM p INDEXED BY pi WHERE reportID=$k AND name=$nm }]"
+        puts "GE: [execsql { SELECT reportID, name, rowid FROM p INDEXED BY pi WHERE reportID>=$k ORDER BY reportID, name LIMIT 3 }]"
+        puts "IC2: [execsql { PRAGMA integrity_check }]"
+        if {[info exists ::env(WLOG)]} {
+          foreach i {0 1 2 3} {
+            if {$wstate($i) ne "step"} {
+              set fd [open wlog$i.txt w] ; foreach l [w$i eval { PRAGMA hct_log }] { puts $fd $l } ; close $fd
+            }
+          }
+        }
+        sqlite3 dbx test.db
+        puts "ICfresh: [dbx eval { PRAGMA integrity_check }]"
+        dbx close
+        puts "autocommit(db)=[sqlite3_get_autocommit db]"
+        foreach i {0 1 2 3} { puts "w$i autocommit=[expr {$wstate($i) eq {step} ? {busy} : [sqlite3_get_autocommit w$i]}] state=$wstate($i)" }
+        execsql { PRAGMA hct_extra_logging=2 }
+        puts "IC3: [execsql { PRAGMA integrity_check }]"
+        set fd [open hctlog.txt w]
+        foreach l [execsql { PRAGMA hct_log }] { puts $fd $l }
+        close $fd
+        execsql { PRAGMA hct_extra_logging=0 }
+        foreach h $::hist { if {[string match "*([lindex $r 1],[lindex $r 2])*" $h]} { puts "  HIST: $h" } }
+      } ; puts "LAST: $::lastaction" ; break }
+  }
+  if {[rnd 3]==0} {
+    set i [rnd $NR]
+    if {$rstate($i)=="idle"} {
+      r$i eval { BEGIN CONCURRENT; SELECT count(*) FROM t2; }
+      set rstate($i) open
+    } elseif {[rnd 3]==0} {
+      r$i eval ROLLBACK ; set rstate($i) idle
+    } else {
+      reader_check r$i $iter
+    }
+  } else {
+    set i [rnd $NW]
+    switch $wstate($i) {
+      idle {
+        w$i eval { BEGIN CONCURRENT }
+        writer_ops w$i
+        set wstate($i) ready
+      }
+      ready {
+        if {[rnd 5]==0} { lappend ::hist "iter $iter: t2 bump" ; execsql { INSERT OR REPLACE INTO t2 VALUES(1, randomblob(4)) } }
+        lappend ::hist "iter $iter: w$i start commit"
+        sqlite_hct_mtcommit wt$i w$i
+        set wstate($i) step
+        set nstep($i) 0
+      }
+      step {
+        set rc [catch { wt$i step } res]
+        incr nstep($i)
+        if {$rc==0 && $res==0 && $nstep($i)==3} { set rc [catch { wt$i step } res] }
+        set ::lastaction "w$i step nstep=$nstep($i) rc=$rc res=$res"
+        lappend ::hist "iter $iter: $::lastaction"
+        if {$rc || $res==1} {
+          if {$rc} { incr nFail } else { incr nCommit }
+          wt$i destroy
+          set wstate($i) idle
+        }
+      }
+    }
+  }
+}
+
+for {set i 0} {$i<$NW} {incr i} {
+  if {$wstate($i)=="step"} {
+    while {1} { if {[catch { wt$i step } res] || $res==1} break }
+    wt$i destroy
+  } elseif {$wstate($i)=="ready"} { w$i eval ROLLBACK }
+  w$i close
+}
+for {set i 0} {$i<$NR} {incr i} {
+  if {$rstate($i)=="open"} { r$i eval ROLLBACK }
+  r$i close
+}
+puts "seed=$SEED commits=$nCommit failed=$nFail checks=$nCheck mismatches=$nErr"
+do_test 1.0 { set nErr } 0
+do_execsql_test 1.1 { PRAGMA integrity_check } ok
+finish_test

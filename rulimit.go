@@ -5,7 +5,7 @@
 //go:build linux || darwin || illumos || netbsd || openbsd
 // +build linux darwin illumos netbsd openbsd
 
-package sqlite // import "modernc.org/sqlite"
+package sqlite // import "github.com/litesql/sqlite"
 
 import (
 	"golang.org/x/sys/unix"

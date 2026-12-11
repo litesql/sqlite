@@ -18,7 +18,7 @@ import (
 	"strings"
 	"sync"
 
-	"modernc.org/sqlite/vfs"
+	"github.com/litesql/sqlite/vfs"
 )
 
 // crashStore is the storage behind the VFS the tests register. Next to what a

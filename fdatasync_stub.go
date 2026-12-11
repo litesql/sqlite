@@ -4,7 +4,7 @@
 
 //go:build !unix
 
-package sqlite // import "modernc.org/sqlite"
+package sqlite // import "github.com/litesql/sqlite"
 
 // fdatasync mirrors the unix implementation where the transpiled library
 // does not export modernc_fdatasync(): os_win.c has its own sync code.

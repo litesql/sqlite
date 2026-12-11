@@ -6,7 +6,7 @@
     "component": {
       "type": "library",
       "bom-ref": "pkg:golang/modernc.org/sqlite",
-      "name": "modernc.org/sqlite",
+      "name": "github.com/litesql/sqlite",
       "description": "Pure-Go SQLite driver, no cgo. Describes the source tree; the release version is applied by the maintainer when a tag is pushed.",
       "purl": "pkg:golang/modernc.org/sqlite",
       "externalReferences": [
