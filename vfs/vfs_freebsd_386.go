@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"unsafe"
 
+	sqlite3 "github.com/litesql/sqlite/lib"
 	"modernc.org/libc"
 	"modernc.org/libc/sys/types"
 )

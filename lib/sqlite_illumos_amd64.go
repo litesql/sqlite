@@ -198,6 +198,8 @@ const EUSERS = 94
 
 const EXFULL = 52
 
+const FD_CLOFORK = 2
+
 const FD_NFDBITS = 64
 
 const FD_SETSIZE = 65536
@@ -522,6 +524,8 @@ const P_MYID = -1
 
 const P_MYPID = 0
 
+const P_tmpdir = "/var/tmp/"
+
 const RTLD_CONFGEN = 65536
 
 const RTLD_CONFSET = 65536
@@ -638,6 +642,8 @@ type T_quad = Tquad_t
 
 type Tblkcnt64_t = int64
 
+type Tboolean_t = int32
+
 type Tbufcall_id_t = uintptr
 
 type Tcnt_t = int16
@@ -706,6 +712,8 @@ type Timaxdiv_t = struct {
 }
 
 type Tindex_t = int16
+
+type Tino64_t = uint64
 
 type Titimerspec = Titimerspec_t
 
@@ -917,6 +925,12 @@ type Tsigevent = struct {
 
 type Tsigset_t = struct {
 	F__sigbits [4]uint32
+}
+
+type Tsigval = struct {
+	Fsival_ptr   [0]uintptr
+	Fsival_int   int32
+	F__ccgo_pad2 [4]byte
 }
 
 type Tspgcnt_t = int64
@@ -4525,6 +4539,8 @@ const _POSIX_ASYNC_IO = 1
 
 const _POSIX_CLOCK_SELECTION = 200112
 
+const _POSIX_IPV6 = 200112
+
 const _POSIX_MESSAGE_PASSING = 1
 
 const _POSIX_PRIORITY_SCHEDULING = 1
@@ -4869,37 +4885,7 @@ const _XOPEN_UNIX = 0
 
 const _XOPEN_VERSION = 3
 
-const __BFLT16_DECIMAL_DIG__ = 4
-
-const __BFLT16_DENORM_MIN__ = "9.18354961579912115600575419704879436e-41B"
-
-const __BFLT16_DIG__ = 2
-
-const __BFLT16_EPSILON__ = "7.81250000000000000000000000000000000e-3B"
-
-const __BFLT16_HAS_DENORM__ = 1
-
-const __BFLT16_HAS_INFINITY__ = 1
-
-const __BFLT16_HAS_QUIET_NAN__ = 1
-
-const __BFLT16_IS_IEC_60559__ = 0
-
-const __BFLT16_MANT_DIG__ = 8
-
-const __BFLT16_MAX_10_EXP__ = 38
-
-const __BFLT16_MAX_EXP__ = 128
-
-const __BFLT16_MAX__ = "3.38953138925153547590470800371487867e+38B"
-
-const __BFLT16_MIN_10_EXP__ = -37
-
-const __BFLT16_MIN_EXP__ = -125
-
-const __BFLT16_MIN__ = "1.17549435082228750796873653722224568e-38B"
-
-const __BFLT16_NORM_MAX__ = "3.38953138925153547590470800371487867e+38B"
+const _XOPEN_XCU_VERSION = 4
 
 const __B_FALSE = 0
 
@@ -73496,6 +73482,8 @@ func _yy_syntax_error(tls *libc.TLS, yypParser uintptr, yymajor int32, _yyminor 
 
 type blkcnt64_t = Tblkcnt64_t
 
+type boolean_t = Tboolean_t
+
 type bufcall_id_t = Tbufcall_id_t
 
 type cnt_t = Tcnt_t
@@ -73538,6 +73526,8 @@ type hrtime_t = Thrtime_t
 type imaxdiv_t = Timaxdiv_t
 
 type index_t = Tindex_t
+
+type ino64_t = Tino64_t
 
 type itimerspec_t = Titimerspec_t
 
@@ -73667,7 +73657,11 @@ type sigevent = Tsigevent
 ** defined in "os_win.c".
  */
 
+type sigval = Tsigval
+
 type spgcnt_t = Tspgcnt_t
+
+type stat64 = Tstat64
 
 const sun = 1
 

@@ -26,11 +26,15 @@ const BINTIME_SCALE_NS = 18446744073
 
 const BINTIME_SCALE_US = 18446744073709
 
+const CHARCLASS_NAME_MAX = 14
+
 const CHILD_MAX = 160
 
 const CLOCK_PROCESS_CPUTIME_ID = 1073741824
 
 const CLOCK_THREAD_CPUTIME_ID = 536870912
+
+const COLL_WEIGHTS_MAX = 2
 
 const DBL_DIG = 15
 
@@ -116,6 +120,8 @@ const EPROTO = 96
 
 const ETIME = 92
 
+const EXPR_NEST_MAX = 32
+
 const FDATASYNC = 16
 
 const FDISKSYNC = 64
@@ -149,6 +155,8 @@ const FPARSELN_UNESCESC = 1
 const FPARSELN_UNESCREST = 8
 
 const FP_INFINITE = 0
+
+const FP_NAN = 1
 
 const FP_NORMAL = 2
 
@@ -208,6 +216,8 @@ const GETPASS_NO_BEEP = 16
 
 const GETPASS_NO_SIGNAL = 8
 
+const GID_MAX = 2147483647
+
 const HDLCDISC = 9
 
 const HN_AUTOSCALE = 32
@@ -228,7 +238,13 @@ const IOCPARM_MAX = "NBPG"
 
 const IOCPARM_SHIFT = 16
 
+const IOV_MAX = 1024
+
 const ITIMER_MONOTONIC = 3
+
+const LINE_MAX = 2048
+
+const LINK_MAX = 32767
 
 const LOGIN_NAME_MAX = 17
 
@@ -266,11 +282,29 @@ const MAX_CANON = 255
 
 const MAX_INPUT = 255
 
+const MB_CUR_MAX = "__mb_cur_max"
+
 const MB_LEN_MAX = 32
 
 const NAME_MAX = 511
 
+const NGROUPS_MAX = 16
+
+const NL_ARGMAX = 9
+
+const NL_LANGMAX = 14
+
+const NL_MSGMAX = 32767
+
+const NL_NMAX = 1
+
+const NL_SETMAX = 255
+
+const NL_TEXTMAX = 2048
+
 const NODEVMAJOR = -1
+
+const NZERO = 20
 
 const ODIOCEJECT = 536896624
 
@@ -298,6 +332,12 @@ const O_RSYNC = 131072
 
 const O_SEARCH = 8388608
 
+const PASS_MAX = 128
+
+const PIPE_BUF = 512
+
+const PTHREAD_DESTRUCTOR_ITERATIONS = 4
+
 const PTHREAD_KEYS_MAX = 256
 
 const PTHREAD_STACK_MIN = 4096
@@ -321,6 +361,8 @@ const PTIOCULTRIX = 2148555270
 const PTIOCWIN32 = 2148555271
 
 const RANDOM_MAX = 2147483647
+
+const RE_DUP_MAX = 255
 
 const RTLD_DI_LINKMAP = 3
 
@@ -364,6 +406,8 @@ type TFILE = struct {
 	F_offset    t__off_t
 }
 
+const TIOCDCDTIMESTAMP = 1074820184
+
 const TIOCFLAG_CDTRCTS = 16
 
 const TIOCGLINED = 1075868738
@@ -372,13 +416,19 @@ const TIOCGQSIZE = 1074033793
 
 const TIOCGRANTPT = 536900679
 
+const TIOCGSIZE = 1074295912
+
 const TIOCPTMGET = 1208513606
 
 const TIOCPTSNAME = 1208513608
 
+const TIOCSIG = 536900703
+
 const TIOCSLINED = 2149610563
 
 const TIOCSQSIZE = 2147775616
+
+const TIOCSSIZE = 2148037735
 
 const TIOCSTAT = 2147775589
 
@@ -387,6 +437,14 @@ const TTLINEDNAMELEN = 32
 type T_dl_info = TDl_info
 
 type Taccmode_t = uint32
+
+type Texception = struct {
+	Ftype1  int32
+	Fname   uintptr
+	Farg1   float64
+	Farg2   float64
+	Fretval float64
+}
 
 type Tfd_set = struct {
 	Ffds_bits [8]t__fd_mask
@@ -406,10 +464,14 @@ type Tfpos_t = struct {
 	F_mbstate_out t__mbstate_t
 }
 
+type Tidtype_t = int32
+
 type Tioctl_pt = struct {
 	Fcom  uint64
 	Fdata uintptr
 }
+
+type Tkauth_cred_t = uintptr
 
 type Tlinedn_t = [32]int8
 
@@ -558,7 +620,20 @@ type Tstat = struct {
 	Fst_spare    [2]Tuint32_t
 }
 
+type Tswblk_t = int32
+
 type Ttimezone_t = uintptr
+
+type Tttysize = struct {
+	Fts_lines uint16
+	Fts_cols  uint16
+	Fts_xxx   uint16
+	Fts_yyy   uint16
+}
+
+const UID_MAX = 2147483647
+
+const X_TLOSS = 1.414847550405688e+16
 
 // C documentation
 //
@@ -4093,15 +4168,93 @@ const _PC_SYMLINK_MAX = 12
 
 const _PC_SYNC_IO = 10
 
+const _POSIX2_BC_BASE_MAX = 99
+
+const _POSIX2_BC_DIM_MAX = 2048
+
+const _POSIX2_BC_SCALE_MAX = 99
+
+const _POSIX2_BC_STRING_MAX = 1000
+
+const _POSIX2_CHARCLASS_NAME_MAX = 14
+
+const _POSIX2_COLL_WEIGHTS_MAX = 2
+
+const _POSIX2_EXPR_NEST_MAX = 32
+
+const _POSIX2_LINE_MAX = 2048
+
+const _POSIX2_RE_DUP_MAX = 255
+
+const _POSIX2_VERSION = 200112
+
 const _POSIX_ = 2
+
+const _POSIX_AIO_LISTIO_MAX = 2
+
+const _POSIX_AIO_MAX = 1
+
+const _POSIX_ARG_MAX = 4096
+
+const _POSIX_CHILD_MAX = 25
 
 const _POSIX_C_SOURCE = 200112
 
+const _POSIX_DELAYTIMER_MAX = 32
+
+const _POSIX_HOST_NAME_MAX = 255
+
+const _POSIX_LINK_MAX = 8
+
+const _POSIX_LOGIN_NAME_MAX = 9
+
+const _POSIX_MAX_CANON = 255
+
+const _POSIX_MAX_INPUT = 255
+
+const _POSIX_MQ_OPEN_MAX = 8
+
+const _POSIX_MQ_PRIO_MAX = 32
+
+const _POSIX_NAME_MAX = 14
+
+const _POSIX_NGROUPS_MAX = 8
+
+const _POSIX_OPEN_MAX = 20
+
+const _POSIX_PIPE_BUF = 512
+
 const _POSIX_PRIORITY_SCHEDULING = 200112
+
+const _POSIX_RE_DUP_MAX = 255
 
 const _POSIX_SEMAPHORES = 0
 
+const _POSIX_SEM_NSEMS_MAX = 256
+
 const _POSIX_SHARED_MEMORY_OBJECTS = 0
+
+const _POSIX_SIGQUEUE_MAX = 32
+
+const _POSIX_SSIZE_MAX = 32767
+
+const _POSIX_STREAM_MAX = 8
+
+const _POSIX_SYMLINK_MAX = 255
+
+const _POSIX_SYMLOOP_MAX = 8
+
+const _POSIX_THREAD_DESTRUCTOR_ITERATIONS = 4
+
+const _POSIX_THREAD_KEYS_MAX = 128
+
+const _POSIX_THREAD_THREADS_MAX = 64
+
+const _POSIX_TIMER_MAX = 32
+
+const _POSIX_TTY_NAME_MAX = 9
+
+const _POSIX_TZNAME_MAX = 6
 
 const _PT_BARRIERATTR_DEAD = 3735881736
 
@@ -4141,6 +4294,8 @@ const _PT_SPINLOCK_MAGIC = 2004287495
 
 const _PT_SPINLOCK_PSHARED = 1
 
+const _P_ALL = 0
+
 const _P_CID = 6
 
 const _P_CPUID = 14
@@ -4154,6 +4309,8 @@ const _P_LWPID = 2
 const _P_MYID = -1
 
 const _P_PGID = 4
+
+const _P_PID = 1
 
 const _P_POOLID = 11
 
@@ -4334,6 +4491,8 @@ const _S_IFWHT = 57344
 const _S_ISVTX = 512
 
 const _XOPEN_ = 1
+
+const _XOPEN_IOV_MAX = 16
 
 const _XOPEN_NAME_MAX = 256
 
@@ -72169,11 +72328,18 @@ const devmajor_t = "__devmajor_t"
 
 const devminor_t = "__devminor_t"
 
+type exception = Texception
+
+/* Work around a bug in older Microsoft compilers
+** Forum post 2026-04-10T06:33:11z */
+
 const fsblkcnt_t = "__fsblkcnt_t"
 
 const fsfilcnt_t = "__fsfilcnt_t"
 
 const gid_t = "__gid_t"
+
+type idtype_t = Tidtype_t
 
 const in_addr_t = "__in_addr_t"
 
@@ -72235,6 +72401,8 @@ type ioctl_pt = Tioctl_pt
 ** a normal expected return code of SQLITE_BUSY or SQLITE_OK
  */
 
+type kauth_cred_t = Tkauth_cred_t
+
 type linedn_t = Tlinedn_t
 
 const mode_t = "__mode_t"
@@ -72256,6 +72424,10 @@ type pthread_spin_t = Tpthread_spin_t
 type ptmget = Tptmget
 
 type sigaltstack = Tsigaltstack
+
+type stack_t = Tstack_t
+
+type swblk_t = Tswblk_t
 
 type t__accmode_t = uint32
 
@@ -72366,6 +72538,8 @@ type t__pthread_spin_t = uint8
 
 type t__pthread_spinlock_st = Tpthread_spinlock_t
 
+type t__sFILE = TFILE
+
 type t__sfpos = Tfpos_t
 
 type timezone_t = Ttimezone_t
@@ -72375,6 +72549,8 @@ type timezone_t = Ttimezone_t
 ** So declare a substitute.  The substitute function itself is
 ** defined in "os_win.c".
  */
+
+type ttysize = Tttysize
 
 const uid_t = "__uid_t"
 

@@ -12,6 +12,10 @@ import (
 
 const CLOCK_BOOTTIME = 5
 
+const TIOCMGDTRWAIT = 1074033754
+
+const TIOCMSDTRWAIT = 2147775579
+
 const TIOCTIMESTAMP = 1074295897
 
 type T_RuneLocale = struct {
@@ -29,6 +33,8 @@ type T_RuneLocale = struct {
 	F__variable     uintptr
 	F__variable_len int32
 }
+
+type Trune_t = int32
 
 type Tstat = struct {
 	Fst_dev      Tdev_t
@@ -43340,6 +43346,8 @@ _350:
 /*
 ** The following code executes when the parse fails
  */
+
+type rune_t = Trune_t
 
 type t__float_t = float64
 

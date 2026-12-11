@@ -1,6 +1,6 @@
 ### Pure-Go SQLite, no cgo
 
-HC-tree experimental support for linux/amd64.
+HC-tree experimental support for linux/amd64, linux/arm64, darwin/amd64, and darwin/arm64.
 
 The repository you are currently viewing might be a mirror. Please review the guidelines below based on where you are viewing this:
 

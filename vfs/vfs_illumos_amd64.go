@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"unsafe"
 
+	sqlite3 "github.com/litesql/sqlite/lib"
 	"modernc.org/libc"
 )
 
