@@ -14,4 +14,6 @@ type Tflock = struct {
 	Fl_whence int16
 }
 
+const __BOOL_WIDTH__ = 1
+
 const __STDC_NO_THREADS__ = 1

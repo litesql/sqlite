@@ -4,4 +4,6 @@
 
 package sqlite3
 
+const __WCHAR_MAX__ = 4294967295
+
 type t__predefined_wchar_t = uint32

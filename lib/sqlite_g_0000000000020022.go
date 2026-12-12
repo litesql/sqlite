@@ -4,4 +4,38 @@
 
 package sqlite3
 
+const __AARCH64EL__ = 1
+
+const __AARCH64_CMODEL_SMALL__ = 1
+
+const __ARM_64BIT_STATE = 1
+
+const __ARM_ALIGN_MAX_STACK_PWR = 4
+
+const __ARM_ARCH = 8
+
+const __ARM_ARCH_ISA_A64 = 1
+
+const __ARM_FEATURE_DIRECTED_ROUNDING = 1
+
+const __ARM_FEATURE_DIV = 1
+
+const __ARM_FEATURE_FMA = 1
+
+const __ARM_FEATURE_IDIV = 1
+
+const __ARM_FEATURE_NUMERIC_MAXMIN = 1
+
+const __ARM_FP = 14
+
+const __ARM_NEON_FP = 14
+
+const __ARM_PCS_AAPCS64 = 1
+
+const __ARM_STATE_ZA = 1
+
+const __ARM_STATE_ZT0 = 1
+
 const __HAVE_FUNCTION_MULTI_VERSIONING = 1
+
+const __aarch64__ = 1

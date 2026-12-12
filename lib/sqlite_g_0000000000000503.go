@@ -1349,6 +1349,18 @@ type TCsrIntkey = struct {
 	FpCurrentOp uintptr
 }
 
+type TDbpageCursor = struct {
+	Fbase   Tsqlite3_vtab_cursor
+	Fpgno   TPgno
+	FmxPgno TPgno
+	FpPager uintptr
+	FpPage1 uintptr
+	FiDb    int32
+	FszPage int32
+}
+
+/* Columns */
+
 const TERM_HIGHTRUTH = 0
 
 type TFastPrng = struct {
@@ -4695,6 +4707,8 @@ type T__predefined_ptrdiff_t = int64
 
 type T__predefined_size_t = uint64
 
+type T__predefined_wchar_t = int32
+
 // C documentation
 //
 //	/* A bitfield type for use inside of structures.  Always follow with :N where
@@ -6523,6 +6537,207 @@ func Xsqlite3_bind_zeroblob64(tls *libc.TLS, pStmt uintptr, i int32, n Tsqlite3_
 // C documentation
 //
 //	/*
+//	** Move an existing blob handle to point to a different row of the same
+//	** database table.
+//	**
+//	** If an error occurs, or if the specified row does not exist or does not
+//	** contain a blob or text value, then an error code is returned and the
+//	** database handle error code and message set. If this happens, then all
+//	** subsequent calls to sqlite3_blob_xxx() functions (except blob_close())
+//	** immediately return SQLITE_ABORT.
+//	*/
+func Xsqlite3_blob_reopen(tls *libc.TLS, pBlob uintptr, iRow Tsqlite3_int64) (r int32) {
+	bp := tls.Alloc(16)
+	defer tls.Free(16)
+	var db, p, zErr, v1 uintptr
+	var rc int32
+	_, _, _, _, _ = db, p, rc, zErr, v1
+	p = pBlob
+	if p == uintptr(0) {
+		return _sqlite3MisuseError(tls, int32(117243))
+	}
+	db = (*TIncrblob)(unsafe.Pointer(p)).Fdb
+	Xsqlite3_mutex_enter(tls, (*Tsqlite3)(unsafe.Pointer(db)).Fmutex)
+	if (*TIncrblob)(unsafe.Pointer(p)).FpStmt == uintptr(0) {
+		/* If there is no statement handle, then the blob-handle has
+		 ** already been invalidated. Return SQLITE_ABORT in this case.
+		 */
+		rc = int32(SQLITE_ABORT)
+	} else {
+		(*TVdbe)(unsafe.Pointer((*TIncrblob)(unsafe.Pointer(p)).FpStmt)).Frc = SQLITE_OK
+		rc = _blobSeekToRow(tls, p, iRow, unsafe.Pointer(&zErr))
+		if rc != SQLITE_OK {
+			if zErr != 0 {
+				v1 = __ccgo_ts + 3849
+			} else {
+				v1 = libc.UintptrFromInt32(0)
+			}
+			_sqlite3ErrorWithMsg(tls, db, rc, v1, libc.VaList(bp+8, zErr))
+			_sqlite3DbFree__ccgo_gp(tls, unsafe.Pointer(db), zErr)
+		}
+	}
+	rc = _sqlite3ApiExit(tls, db, rc)
+	Xsqlite3_mutex_leave(tls, (*Tsqlite3)(unsafe.Pointer(db)).Fmutex)
+	return rc
+}
+
+/************** End of vdbeblob.c ********************************************/
+/************** Begin file vdbesort.c ****************************************/
+/*
+** 2011-07-09
+**
+** The author disclaims copyright to this source code.  In place of
+** a legal notice, here is a blessing:
+**
+**    May you do good and not evil.
+**    May you find forgiveness for yourself and forgive others.
+**    May you share freely, never taking more than you give.
+**
+*************************************************************************
+** This file contains code for the VdbeSorter object, used in concert with
+** a VdbeCursor to sort large numbers of keys for CREATE INDEX statements
+** or by SELECT statements with ORDER BY clauses that cannot be satisfied
+** using indexes and without LIMIT clauses.
+**
+** The VdbeSorter object implements a multi-threaded external merge sort
+** algorithm that is efficient even if the number of elements being sorted
+** exceeds the available memory.
+**
+** Here is the (internal, non-API) interface between this module and the
+** rest of the SQLite system:
+**
+**    sqlite3VdbeSorterInit()       Create a new VdbeSorter object.
+**
+**    sqlite3VdbeSorterWrite()      Add a single new row to the VdbeSorter
+**                                  object.  The row is a binary blob in the
+**                                  OP_MakeRecord format that contains both
+**                                  the ORDER BY key columns and result columns
+**                                  in the case of a SELECT w/ ORDER BY, or
+**                                  the complete record for an index entry
+**                                  in the case of a CREATE INDEX.
+**
+**    sqlite3VdbeSorterRewind()     Sort all content previously added.
+**                                  Position the read cursor on the
+**                                  first sorted element.
+**
+**    sqlite3VdbeSorterNext()       Advance the read cursor to the next sorted
+**                                  element.
+**
+**    sqlite3VdbeSorterRowkey()     Return the complete binary blob for the
+**                                  row currently under the read cursor.
+**
+**    sqlite3VdbeSorterCompare()    Compare the binary blob for the row
+**                                  currently under the read cursor against
+**                                  another binary blob X and report if
+**                                  X is strictly less than the read cursor.
+**                                  Used to enforce uniqueness in a
+**                                  CREATE UNIQUE INDEX statement.
+**
+**    sqlite3VdbeSorterClose()      Close the VdbeSorter object and reclaim
+**                                  all resources.
+**
+**    sqlite3VdbeSorterReset()      Refurbish the VdbeSorter for reuse.  This
+**                                  is like Close() followed by Init() only
+**                                  much faster.
+**
+** The interfaces above must be called in a particular order.  Write() can
+** only occur in between Init()/Reset() and Rewind().  Next(), Rowkey(), and
+** Compare() can only occur in between Rewind() and Close()/Reset(). i.e.
+**
+**   Init()
+**   for each record: Write()
+**   Rewind()
+**     Rowkey()/Compare()
+**   Next()
+**   Close()
+**
+** Algorithm:
+**
+** Records passed to the sorter via calls to Write() are initially held
+** unsorted in main memory. Assuming the amount of memory used never exceeds
+** a threshold, when Rewind() is called the set of records is sorted using
+** an in-memory merge sort. In this case, no temporary files are required
+** and subsequent calls to Rowkey(), Next() and Compare() read records
+** directly from main memory.
+**
+** If the amount of space used to store records in main memory exceeds the
+** threshold, then the set of records currently in memory are sorted and
+** written to a temporary file in "Packed Memory Array" (PMA) format.
+** A PMA created at this point is known as a "level-0 PMA". Higher levels
+** of PMAs may be created by merging existing PMAs together - for example
+** merging two or more level-0 PMAs together creates a level-1 PMA.
+**
+** The threshold for the amount of main memory to use before flushing
+** records to a PMA is roughly the same as the limit configured for the
+** page-cache of the main database. Specifically, the threshold is set to
+** the value returned by "PRAGMA main.page_size" multiplied by
+** that returned by "PRAGMA main.cache_size", in bytes.
+**
+** If the sorter is running in single-threaded mode, then all PMAs generated
+** are appended to a single temporary file. Or, if the sorter is running in
+** multi-threaded mode then up to (N+1) temporary files may be opened, where
+** N is the configured number of worker threads. In this case, instead of
+** sorting the records and writing the PMA to a temporary file itself, the
+** calling thread usually launches a worker thread to do so. Except, if
+** there are already N worker threads running, the main thread does the work
+** itself.
+**
+** The sorter is running in multi-threaded mode if (a) the library was built
+** with pre-processor symbol SQLITE_MAX_WORKER_THREADS set to a value greater
+** than zero, and (b) worker threads have been enabled at runtime by calling
+** "PRAGMA threads=N" with some value of N greater than 0.
+**
+** When Rewind() is called, any data remaining in memory is flushed to a
+** final PMA. So at this point the data is stored in some number of sorted
+** PMAs within temporary files on disk.
+**
+** If there are fewer than SORTER_MAX_MERGE_COUNT PMAs in total and the
+** sorter is running in single-threaded mode, then these PMAs are merged
+** incrementally as keys are retrieved from the sorter by the VDBE.  The
+** MergeEngine object, described in further detail below, performs this
+** merge.
+**
+** Or, if running in multi-threaded mode, then a background thread is
+** launched to merge the existing PMAs. Once the background thread has
+** merged T bytes of data into a single sorted PMA, the main thread
+** begins reading keys from that PMA while the background thread proceeds
+** with merging the next T bytes of data. And so on.
+**
+** Parameter T is set to half the value of the memory threshold used
+** by Write() above to determine when to create a new PMA.
+**
+** If there are more than SORTER_MAX_MERGE_COUNT PMAs in total when
+** Rewind() is called, then a hierarchy of incremental-merges is used.
+** First, T bytes of data from the first SORTER_MAX_MERGE_COUNT PMAs on
+** disk are merged together. Then T bytes of data from the second set, and
+** so on, such that no operation ever merges more than SORTER_MAX_MERGE_COUNT
+** PMAs at a time. This done is to improve locality.
+**
+** If running in multi-threaded mode and there are more than
+** SORTER_MAX_MERGE_COUNT PMAs on disk when Rewind() is called, then more
+** than one background thread may be created. Specifically, there may be
+** one background thread for each temporary file on disk, and one background
+** thread to merge the output of each of the others to a single PMA for
+** the main thread to read from.
+ */
+/* #include "sqliteInt.h" */
+/* #include "vdbeInt.h" */
+
+/*
+** If SQLITE_DEBUG_SORTER_THREADS is defined, this module outputs various
+** messages to stderr that may be helpful in understanding the performance
+** characteristics of the sorter in multi-threaded mode.
+ */
+
+/*
+** Hard-coded maximum amount of data to accumulate in memory before flushing
+** to a level 0 PMA. The purpose of this limit is to prevent various integer
+** overflows. 512MiB.
+ */
+
+// C documentation
+//
+//	/*
 //	** Access details of recent COMMIT commands. This function allows various
 //	** details related to the most recent COMMIT command to be accessed.
 //	** The requested value is always returned via output parameter (*piVal).
@@ -7104,6 +7319,85 @@ func Xsqlite3_get_auxdata(tls *libc.TLS, pCtx uintptr, iArg int32) (r uintptr) {
 	return uintptr(0)
 }
 
+// C documentation
+//
+//	/*
+//	** Query the database.  But instead of invoking a callback for each row,
+//	** malloc() for space to hold the result and return the entire results
+//	** at the conclusion of the call.
+//	**
+//	** The result that is written to ***pazResult is held in memory obtained
+//	** from malloc().  But the caller cannot free this memory directly.
+//	** Instead, the entire table should be passed to sqlite3_free_table() when
+//	** the calling procedure is finished using it.
+//	*/
+func Xsqlite3_get_table(tls *libc.TLS, db uintptr, zSql uintptr, pazResult uintptr, pnRow uintptr, pnColumn uintptr, pzErrMsg uintptr) (r int32) {
+	bp := tls.Alloc(64)
+	defer tls.Free(64)
+	var azNew uintptr
+	var rc int32
+	var _ /* res at bp+0 */ TTabResult
+	_, _ = azNew, rc
+	*(*uintptr)(__ccgo_ptr(pazResult)) = uintptr(0)
+	if pnColumn != 0 {
+		*(*int32)(__ccgo_ptr(pnColumn)) = 0
+	}
+	if pnRow != 0 {
+		*(*int32)(__ccgo_ptr(pnRow)) = 0
+	}
+	if pzErrMsg != 0 {
+		*(*uintptr)(__ccgo_ptr(pzErrMsg)) = uintptr(0)
+	}
+	(*(*TTabResult)(__ccgo_ptr(bp))).FzErrMsg = uintptr(0)
+	(*(*TTabResult)(__ccgo_ptr(bp))).FnRow = uint32(0)
+	(*(*TTabResult)(__ccgo_ptr(bp))).FnColumn = uint32(0)
+	(*(*TTabResult)(__ccgo_ptr(bp))).FnData = uint32(1)
+	(*(*TTabResult)(__ccgo_ptr(bp))).FnAlloc = uint32(20)
+	(*(*TTabResult)(__ccgo_ptr(bp))).Frc = SQLITE_OK
+	(*(*TTabResult)(__ccgo_ptr(bp))).FazResult = Xsqlite3_malloc64(tls, uint64(8)*uint64((*(*TTabResult)(__ccgo_ptr(bp))).FnAlloc))
+	if (*(*TTabResult)(__ccgo_ptr(bp))).FazResult == uintptr(0) {
+		(*Tsqlite3)(unsafe.Pointer(db)).FerrCode = int32(SQLITE_NOMEM)
+		return int32(SQLITE_NOMEM)
+	}
+	*(*uintptr)(__ccgo_ptr((*(*TTabResult)(__ccgo_ptr(bp))).FazResult)) = uintptr(0)
+	rc = _sqlite3_exec__ccgo_gp(tls, db, zSql, __ccgo_fp(_sqlite3_get_table_cb), bp, unsafe.Pointer(pzErrMsg))
+	*(*uintptr)(__ccgo_ptr((*(*TTabResult)(__ccgo_ptr(bp))).FazResult)) = uintptr(libc.Int64FromUint32((*(*TTabResult)(__ccgo_ptr(bp))).FnData))
+	if rc&int32(0xff) == int32(SQLITE_ABORT) {
+		Xsqlite3_free_table(tls, (*(*TTabResult)(__ccgo_ptr(bp))).FazResult+1*8)
+		if (*(*TTabResult)(__ccgo_ptr(bp))).FzErrMsg != 0 {
+			if pzErrMsg != 0 {
+				Xsqlite3_free(tls, *(*uintptr)(__ccgo_ptr(pzErrMsg)))
+				*(*uintptr)(__ccgo_ptr(pzErrMsg)) = Xsqlite3_mprintf(tls, __ccgo_ts+3849, libc.VaList(bp+48, (*(*TTabResult)(__ccgo_ptr(bp))).FzErrMsg))
+			}
+			Xsqlite3_free(tls, (*(*TTabResult)(__ccgo_ptr(bp))).FzErrMsg)
+		}
+		(*Tsqlite3)(unsafe.Pointer(db)).FerrCode = (*(*TTabResult)(__ccgo_ptr(bp))).Frc /* Assume 32-bit assignment is atomic */
+		return (*(*TTabResult)(__ccgo_ptr(bp))).Frc
+	}
+	Xsqlite3_free(tls, (*(*TTabResult)(__ccgo_ptr(bp))).FzErrMsg)
+	if rc != SQLITE_OK {
+		Xsqlite3_free_table(tls, (*(*TTabResult)(__ccgo_ptr(bp))).FazResult+1*8)
+		return rc
+	}
+	if (*(*TTabResult)(__ccgo_ptr(bp))).FnAlloc > (*(*TTabResult)(__ccgo_ptr(bp))).FnData {
+		azNew = _sqlite3Realloc(tls, (*(*TTabResult)(__ccgo_ptr(bp))).FazResult, uint64(8)*uint64((*(*TTabResult)(__ccgo_ptr(bp))).FnData))
+		if azNew == uintptr(0) {
+			Xsqlite3_free_table(tls, (*(*TTabResult)(__ccgo_ptr(bp))).FazResult+1*8)
+			(*Tsqlite3)(unsafe.Pointer(db)).FerrCode = int32(SQLITE_NOMEM)
+			return int32(SQLITE_NOMEM)
+		}
+		(*(*TTabResult)(__ccgo_ptr(bp))).FazResult = azNew
+	}
+	*(*uintptr)(__ccgo_ptr(pazResult)) = (*(*TTabResult)(__ccgo_ptr(bp))).FazResult + 1*8
+	if pnColumn != 0 {
+		*(*int32)(__ccgo_ptr(pnColumn)) = libc.Int32FromUint32((*(*TTabResult)(__ccgo_ptr(bp))).FnColumn)
+	}
+	if pnRow != 0 {
+		*(*int32)(__ccgo_ptr(pnRow)) = libc.Int32FromUint32((*(*TTabResult)(__ccgo_ptr(bp))).FnRow)
+	}
+	return rc
+}
+
 func Xsqlite3_hct_cas_failure(tls *libc.TLS, nCASFailCnt int32, nCASFailReset int32) (r int32) {
 	var iOrig int32
 	_ = iOrig
@@ -7224,6 +7518,39 @@ func Xsqlite3_open(tls *libc.TLS, zFilename uintptr, ppDb uintptr) (r int32) {
 
 func Xsqlite3_open_v2(tls *libc.TLS, filename uintptr, ppDb uintptr, flags int32, zVfs uintptr) (r int32) {
 	return _openDatabase(tls, filename, ppDb, libc.Uint32FromInt32(flags), zVfs)
+}
+
+// C documentation
+//
+//	/*
+//	** Declare that a function has been overloaded by a virtual table.
+//	**
+//	** If the function already exists as a regular global function, then
+//	** this routine is a no-op.  If the function does not exist, then create
+//	** a new one that always throws a run-time error.
+//	**
+//	** When virtual tables intend to provide an overloaded function, they
+//	** should call this routine to make sure the global function exists.
+//	** A global function must exist in order for name resolution to work
+//	** properly.
+//	*/
+func Xsqlite3_overload_function(tls *libc.TLS, db uintptr, zName uintptr, nArg int32) (r int32) {
+	bp := tls.Alloc(16)
+	defer tls.Free(16)
+	var rc int32
+	var zCopy uintptr
+	_, _ = rc, zCopy
+	Xsqlite3_mutex_enter(tls, (*Tsqlite3)(unsafe.Pointer(db)).Fmutex)
+	rc = libc.BoolInt32(_sqlite3FindFunction(tls, db, zName, nArg, uint8(SQLITE_UTF8), uint8(0)) != uintptr(0))
+	Xsqlite3_mutex_leave(tls, (*Tsqlite3)(unsafe.Pointer(db)).Fmutex)
+	if rc != 0 {
+		return SQLITE_OK
+	}
+	zCopy = Xsqlite3_mprintf(tls, __ccgo_ts+3849, libc.VaList(bp+8, zName))
+	if zCopy == uintptr(0) {
+		return int32(SQLITE_NOMEM)
+	}
+	return Xsqlite3_create_function_v2(tls, db, zName, nArg, int32(SQLITE_UTF8), zCopy, __ccgo_fp(_sqlite3InvalidFunction), uintptr(0), uintptr(0), __ccgo_fp(Xsqlite3_free))
 }
 
 // C documentation
@@ -7650,165 +7977,6 @@ func Xsqlite3_rtree_query_callback(tls *libc.TLS, db uintptr, zQueryFunc uintptr
 
 /* #include "sqliteInt.h"   ** Requires access to internal data structures ** */
 
-/************** End of dbpage.c **********************************************/
-/************** Begin file carray.c ******************************************/
-/*
-** 2016-06-29
-**
-** The author disclaims copyright to this source code.  In place of
-** a legal notice, here is a blessing:
-**
-**    May you do good and not evil.
-**    May you find forgiveness for yourself and forgive others.
-**    May you share freely, never taking more than you give.
-**
-*************************************************************************
-**
-** This file implements a table-valued-function that
-** returns the values in a C-language array.
-** Examples:
-**
-**      SELECT * FROM carray($ptr,5)
-**
-** The query above returns 5 integers contained in a C-language array
-** at the address $ptr.  $ptr is a pointer to the array of integers.
-** The pointer value must be assigned to $ptr using the
-** sqlite3_bind_pointer() interface with a pointer type of "carray".
-** For example:
-**
-**    static int aX[] = { 53, 9, 17, 2231, 4, 99 };
-**    int i = sqlite3_bind_parameter_index(pStmt, "$ptr");
-**    sqlite3_bind_pointer(pStmt, i, aX, "carray", 0);
-**
-** There is an optional third parameter to determine the datatype of
-** the C-language array.  Allowed values of the third parameter are
-** 'int32', 'int64', 'double', 'char*', 'struct iovec'.  Example:
-**
-**      SELECT * FROM carray($ptr,10,'char*');
-**
-** The default value of the third parameter is 'int32'.
-**
-** HOW IT WORKS
-**
-** The carray "function" is really a virtual table with the
-** following schema:
-**
-**     CREATE TABLE carray(
-**       value,
-**       pointer HIDDEN,
-**       count HIDDEN,
-**       ctype TEXT HIDDEN
-**     );
-**
-** If the hidden columns "pointer" and "count" are unconstrained, then
-** the virtual table has no rows.  Otherwise, the virtual table interprets
-** the integer value of "pointer" as a pointer to the array and "count"
-** as the number of elements in the array.  The virtual table steps through
-** the array, element by element.
- */
-
-/************** End of carray.c **********************************************/
-/************** Begin file sqlite3session.c **********************************/
-
-/************** End of sqlite3session.c **************************************/
-/************** Begin file fts5.c ********************************************/
-
-/*
-** This, the "fts5.c" source file, is a composite file that is itself
-** assembled from the following files:
-**
-**    fts5.h
-**    fts5Int.h
-**    fts5parse.h          <--- Generated from fts5parse.y by Lemon
-**    fts5parse.c          <--- Generated from fts5parse.y by Lemon
-**    fts5_aux.c
-**    fts5_buffer.c
-**    fts5_config.c
-**    fts5_expr.c
-**    fts5_hash.c
-**    fts5_index.c
-**    fts5_main.c
-**    fts5_storage.c
-**    fts5_tokenize.c
-**    fts5_unicode2.c
-**    fts5_varint.c
-**    fts5_vocab.c
- */
-
-/*
-** 2014 May 31
-**
-** The author disclaims copyright to this source code.  In place of
-** a legal notice, here is a blessing:
-**
-**    May you do good and not evil.
-**    May you find forgiveness for yourself and forgive others.
-**    May you share freely, never taking more than you give.
-**
-******************************************************************************
-**
-** Interfaces to extend FTS5. Using the interfaces defined in this file,
-** FTS5 may be extended with:
-**
-**     * custom tokenizers, and
-**     * custom auxiliary functions.
- */
-
-/*
-** 2014 May 31
-**
-** The author disclaims copyright to this source code.  In place of
-** a legal notice, here is a blessing:
-**
-**    May you do good and not evil.
-**    May you find forgiveness for yourself and forgive others.
-**    May you share freely, never taking more than you give.
-**
-******************************************************************************
-**
- */
-
-/* #include "fts5.h" */
-/* #include "sqlite3ext.h" */
-
-/* #include <string.h> */
-/* #include <assert.h> */
-/* #include <stddef.h> */
-
-/*
-** Constants for the largest and smallest possible 32-bit signed integers.
- */
-
-/* Truncate very long tokens to this many bytes. Hard limit is
-** (65536-1-1-4-9)==65521 bytes. The limiting factor is the 16-bit offset
-** field that occurs at the start of each leaf page (see fts5_index.c). */
-
-/*
-** Maximum number of prefix indexes on single FTS5 table. This must be
-** less than 32. If it is set to anything large than that, an #error
-** directive in fts5_index.c will cause the build to fail.
- */
-
-/*
-** Maximum segments permitted in a single index
- */
-
-/* Name of rank and rowid columns */
-
-/*
-** The assert_nc() macro is similar to the assert() macro, except that it
-** is used for assert() conditions that are true only if it can be
-** guranteed that the database is not corrupt.
- */
-
-/*
-** A version of memcmp() that does not cause asan errors if one of the pointer
-** parameters is NULL and the number of bytes to compare is zero.
- */
-
-/* Mark a function parameter as unused, to suppress nuisance compiler
-** warnings. */
-
 // C documentation
 //
 //	/*
@@ -7921,6 +8089,35 @@ func Xsqlite3_set_clientdata(tls *libc.TLS, db uintptr, zName uintptr, pData uin
 	(*TDbClientData)(unsafe.Pointer(p)).FxDestructor = __ccgo_fp_xDestructor
 	Xsqlite3_mutex_leave(tls, (*Tsqlite3)(unsafe.Pointer(db)).Fmutex)
 	return SQLITE_OK
+}
+
+// C documentation
+//
+//	/*
+//	** Set the error code and error message associated with the database handle.
+//	**
+//	** This routine is intended to be called by outside extensions (ex: the
+//	** Session extension). Internal logic should invoke sqlite3Error() or
+//	** sqlite3ErrorWithMsg() directly.
+//	*/
+func Xsqlite3_set_errmsg(tls *libc.TLS, db uintptr, errcode int32, zMsg uintptr) (r int32) {
+	bp := tls.Alloc(16)
+	defer tls.Free(16)
+	var rc int32
+	_ = rc
+	rc = SQLITE_OK
+	if !(_sqlite3SafetyCheckOk(tls, db) != 0) {
+		return _sqlite3MisuseError(tls, int32(201865))
+	}
+	Xsqlite3_mutex_enter(tls, (*Tsqlite3)(unsafe.Pointer(db)).Fmutex)
+	if zMsg != 0 {
+		_sqlite3ErrorWithMsg(tls, db, errcode, __ccgo_ts+3849, libc.VaList(bp+8, zMsg))
+	} else {
+		_sqlite3Error(tls, db, errcode)
+	}
+	rc = _sqlite3ApiExit(tls, db, rc)
+	Xsqlite3_mutex_leave(tls, (*Tsqlite3)(unsafe.Pointer(db)).Fmutex)
+	return rc
 }
 
 // C documentation
@@ -16156,6 +16353,139 @@ func _cursorOnLastPage(tls *libc.TLS, pCur uintptr) (r int32) {
 // C documentation
 //
 //	/*
+//	** Open write transactions. Since we do not know in advance which database
+//	** files will be written by the sqlite_dbpage virtual table, start a write
+//	** transaction on them all.
+//	**
+//	** Return SQLITE_OK if successful, or an SQLite error code otherwise.
+//	*/
+func _dbpageBeginTrans(tls *libc.TLS, pTab uintptr) (r int32) {
+	var db, pBt uintptr
+	var i, rc int32
+	_, _, _, _ = db, i, pBt, rc
+	db = (*TDbpageTable)(unsafe.Pointer(pTab)).Fdb
+	rc = SQLITE_OK
+	i = 0
+	for {
+		if !(rc == SQLITE_OK && i < (*Tsqlite3)(unsafe.Pointer(db)).FnDb) {
+			break
+		}
+		pBt = (*(*TDb)(__ccgo_ptr((*Tsqlite3)(unsafe.Pointer(db)).FaDb + uintptr(i)*32))).FpBt
+		if pBt != 0 {
+			rc = _sqlite3BtreeBeginTrans(tls, pBt, int32(1), uintptr(0))
+		}
+		goto _1
+	_1:
+		;
+		i = i + 1
+	}
+	return rc
+}
+
+// C documentation
+//
+//	/*
+//	** idxNum:
+//	**
+//	**     0     schema=main, full table scan
+//	**     1     schema=main, pgno=?1
+//	**     2     schema=?1, full table scan
+//	**     3     schema=?1, pgno=?2
+//	*/
+func _dbpageBestIndex(tls *libc.TLS, tab uintptr, pIdxInfo uintptr) (r int32) {
+	var i, iPlan, v3 int32
+	var p, p1 uintptr
+	_, _, _, _, _ = i, iPlan, p, p1, v3
+	iPlan = 0
+	_ = tab
+	/* If there is a schema= constraint, it must be honored.  Report a
+	 ** ridiculously large estimated cost if the schema= constraint is
+	 ** unavailable
+	 */
+	i = 0
+	for {
+		if !(i < (*Tsqlite3_index_info)(unsafe.Pointer(pIdxInfo)).FnConstraint) {
+			break
+		}
+		p = (*Tsqlite3_index_info)(unsafe.Pointer(pIdxInfo)).FaConstraint + uintptr(i)*12
+		if (*Tsqlite3_index_constraint)(unsafe.Pointer(p)).FiColumn != int32(DBPAGE_COLUMN_SCHEMA) {
+			goto _1
+		}
+		if libc.Int32FromUint8((*Tsqlite3_index_constraint)(unsafe.Pointer(p)).Fop) != int32(SQLITE_INDEX_CONSTRAINT_EQ) {
+			goto _1
+		}
+		if !((*Tsqlite3_index_constraint)(unsafe.Pointer(p)).Fusable != 0) {
+			/* No solution. */
+			return int32(SQLITE_CONSTRAINT)
+		}
+		iPlan = int32(2)
+		(*(*Tsqlite3_index_constraint_usage)(__ccgo_ptr((*Tsqlite3_index_info)(unsafe.Pointer(pIdxInfo)).FaConstraintUsage + uintptr(i)*8))).FargvIndex = int32(1)
+		(*(*Tsqlite3_index_constraint_usage)(__ccgo_ptr((*Tsqlite3_index_info)(unsafe.Pointer(pIdxInfo)).FaConstraintUsage + uintptr(i)*8))).Fomit = uint8(1)
+		break
+	_1:
+		;
+		i = i + 1
+	}
+	/* If we reach this point, it means that either there is no schema=
+	 ** constraint (in which case we use the "main" schema) or else the
+	 ** schema constraint was accepted.  Lower the estimated cost accordingly
+	 */
+	(*Tsqlite3_index_info)(unsafe.Pointer(pIdxInfo)).FestimatedCost = float64(1e+06)
+	/* Check for constraints against pgno */
+	i = 0
+	for {
+		if !(i < (*Tsqlite3_index_info)(unsafe.Pointer(pIdxInfo)).FnConstraint) {
+			break
+		}
+		p1 = (*Tsqlite3_index_info)(unsafe.Pointer(pIdxInfo)).FaConstraint + uintptr(i)*12
+		if (*Tsqlite3_index_constraint)(unsafe.Pointer(p1)).Fusable != 0 && (*Tsqlite3_index_constraint)(unsafe.Pointer(p1)).FiColumn <= 0 && libc.Int32FromUint8((*Tsqlite3_index_constraint)(unsafe.Pointer(p1)).Fop) == int32(SQLITE_INDEX_CONSTRAINT_EQ) {
+			(*Tsqlite3_index_info)(unsafe.Pointer(pIdxInfo)).FestimatedRows = int64(1)
+			(*Tsqlite3_index_info)(unsafe.Pointer(pIdxInfo)).FidxFlags = int32(SQLITE_INDEX_SCAN_UNIQUE)
+			(*Tsqlite3_index_info)(unsafe.Pointer(pIdxInfo)).FestimatedCost = float64(1)
+			if iPlan != 0 {
+				v3 = int32(2)
+			} else {
+				v3 = int32(1)
+			}
+			(*(*Tsqlite3_index_constraint_usage)(__ccgo_ptr((*Tsqlite3_index_info)(unsafe.Pointer(pIdxInfo)).FaConstraintUsage + uintptr(i)*8))).FargvIndex = v3
+			(*(*Tsqlite3_index_constraint_usage)(__ccgo_ptr((*Tsqlite3_index_info)(unsafe.Pointer(pIdxInfo)).FaConstraintUsage + uintptr(i)*8))).Fomit = uint8(1)
+			iPlan = iPlan | int32(1)
+			break
+		}
+		goto _2
+	_2:
+		;
+		i = i + 1
+	}
+	(*Tsqlite3_index_info)(unsafe.Pointer(pIdxInfo)).FidxNum = iPlan
+	if (*Tsqlite3_index_info)(unsafe.Pointer(pIdxInfo)).FnOrderBy >= int32(1) && (*(*Tsqlite3_index_orderby)(__ccgo_ptr((*Tsqlite3_index_info)(unsafe.Pointer(pIdxInfo)).FaOrderBy))).FiColumn <= 0 && libc.Int32FromUint8((*(*Tsqlite3_index_orderby)(__ccgo_ptr((*Tsqlite3_index_info)(unsafe.Pointer(pIdxInfo)).FaOrderBy))).Fdesc) == 0 {
+		(*Tsqlite3_index_info)(unsafe.Pointer(pIdxInfo)).ForderByConsumed = int32(1)
+	}
+	return SQLITE_OK
+}
+
+// C documentation
+//
+//	/* Invoke sqlite3PagerTruncate() as necessary, just prior to COMMIT
+//	*/
+func _dbpageSync(tls *libc.TLS, pVtab uintptr) (r int32) {
+	var pBt, pPager, pTab uintptr
+	_, _, _ = pBt, pPager, pTab
+	pTab = pVtab
+	if (*TDbpageTable)(unsafe.Pointer(pTab)).FpgnoTrunc > uint32(0) {
+		pBt = (*(*TDb)(__ccgo_ptr((*Tsqlite3)(unsafe.Pointer((*TDbpageTable)(unsafe.Pointer(pTab)).Fdb)).FaDb + uintptr((*TDbpageTable)(unsafe.Pointer(pTab)).FiDbTrunc)*32))).FpBt
+		pPager = _sqlite3BtreePager(tls, pBt)
+		if (*TDbpageTable)(unsafe.Pointer(pTab)).FpgnoTrunc < _sqlite3BtreeLastPage(tls, pBt) {
+			_sqlite3PagerTruncateImage(tls, pPager, (*TDbpageTable)(unsafe.Pointer(pTab)).FpgnoTrunc)
+		}
+	}
+	(*TDbpageTable)(unsafe.Pointer(pTab)).FpgnoTrunc = uint32(0)
+	return SQLITE_OK
+}
+
+// C documentation
+//
+//	/*
 //	** Decode the flags byte (the first byte of the header) for a page
 //	** and initialize fields of the MemPage structure accordingly.
 //	**
@@ -16676,6 +17006,21 @@ editpage_fail:
 	}
 	_populateCellCache(tls, pCArray, iNew, nNew)
 	return _rebuildPage(tls, pCArray, iNew, nNew, pPg)
+}
+
+// C documentation
+//
+//	/*
+//	** Implementation of the sqlite_log() function.  This is a wrapper around
+//	** sqlite3_log().  The return value is NULL.  The function exists purely for
+//	** its side-effects.
+//	*/
+func _errlogFunc(tls *libc.TLS, context uintptr, argc int32, argv uintptr) {
+	bp := tls.Alloc(16)
+	defer tls.Free(16)
+	_ = argc
+	_ = context
+	Xsqlite3_log(tls, Xsqlite3_value_int(tls, *(*uintptr)(__ccgo_ptr(argv))), __ccgo_ts+3849, libc.VaList(bp+8, Xsqlite3_value_text(tls, *(*uintptr)(__ccgo_ptr(argv + 1*8)))))
 }
 
 // C documentation
@@ -19311,6 +19656,68 @@ func _fts5MultiIterAdvanceRowid(tls *libc.TLS, pIter uintptr, iChanged int32, pp
 // C documentation
 //
 //	/*
+//	** Advance the cursor to the next row in the table that matches the
+//	** search criteria.
+//	**
+//	** Return SQLITE_OK if nothing goes wrong.  SQLITE_OK is returned
+//	** even if we reach end-of-file.  The fts5EofMethod() will be called
+//	** subsequently to determine whether or not an EOF was hit.
+//	*/
+func _fts5NextMethod(tls *libc.TLS, pCursor uintptr) (r int32) {
+	bp := tls.Alloc(16)
+	defer tls.Free(16)
+	var bSkip, rc, v1 int32
+	var pConfig, pCsr uintptr
+	_, _, _, _, _ = bSkip, pConfig, pCsr, rc, v1
+	pCsr = pCursor
+	/* If this cursor uses FTS5_PLAN_MATCH and this is a tokendata=1 table,
+	 ** clear any token mappings accumulated at the fts5_index.c level. In
+	 ** other cases, specifically FTS5_PLAN_SOURCE and FTS5_PLAN_SORTED_MATCH,
+	 ** we need to retain the mappings for the entire query.  */
+	if (*TFts5Cursor)(unsafe.Pointer(pCsr)).FePlan == int32(FTS5_PLAN_MATCH) && (*TFts5Config)(unsafe.Pointer((*TFts5Table)(unsafe.Pointer((*Tsqlite3_vtab_cursor)(unsafe.Pointer(pCursor)).FpVtab)).FpConfig)).FbTokendata != 0 {
+		_sqlite3Fts5ExprClearTokens(tls, (*TFts5Cursor)(unsafe.Pointer(pCsr)).FpExpr)
+	}
+	if (*TFts5Cursor)(unsafe.Pointer(pCsr)).FePlan < int32(3) {
+		bSkip = 0
+		v1 = _fts5CursorReseek(tls, pCsr, unsafe.Pointer(&bSkip))
+		rc = v1
+		if v1 != 0 || bSkip != 0 {
+			return rc
+		}
+		rc = _sqlite3Fts5ExprNext(tls, (*TFts5Cursor)(unsafe.Pointer(pCsr)).FpExpr, (*TFts5Cursor)(unsafe.Pointer(pCsr)).FiLastRowid)
+		*(*int32)(__ccgo_ptr(pCsr + 80)) |= _sqlite3Fts5ExprEof(tls, (*TFts5Cursor)(unsafe.Pointer(pCsr)).FpExpr)
+		_fts5CsrNewrow(tls, pCsr)
+	} else {
+		switch (*TFts5Cursor)(unsafe.Pointer(pCsr)).FePlan {
+		case int32(FTS5_PLAN_SPECIAL):
+			*(*int32)(__ccgo_ptr(pCsr + 80)) |= int32(FTS5CSR_EOF)
+			rc = SQLITE_OK
+		case int32(FTS5_PLAN_SORTED_MATCH):
+			rc = _fts5SorterNext(tls, pCsr)
+		default:
+			pConfig = (*TFts5Table)(unsafe.Pointer((*Tsqlite3_vtab_cursor)(unsafe.Pointer(pCursor)).FpVtab)).FpConfig
+			(*TFts5Config)(unsafe.Pointer(pConfig)).FbLock = (*TFts5Config)(unsafe.Pointer(pConfig)).FbLock + 1
+			rc = Xsqlite3_step(tls, (*TFts5Cursor)(unsafe.Pointer(pCsr)).FpStmt)
+			(*TFts5Config)(unsafe.Pointer(pConfig)).FbLock = (*TFts5Config)(unsafe.Pointer(pConfig)).FbLock - 1
+			if rc != int32(SQLITE_ROW) {
+				*(*int32)(__ccgo_ptr(pCsr + 80)) |= int32(FTS5CSR_EOF)
+				rc = Xsqlite3_reset(tls, (*TFts5Cursor)(unsafe.Pointer(pCsr)).FpStmt)
+				if rc != SQLITE_OK {
+					(*Tsqlite3_vtab)(unsafe.Pointer((*Tsqlite3_vtab_cursor)(unsafe.Pointer(pCursor)).FpVtab)).FzErrMsg = Xsqlite3_mprintf(tls, __ccgo_ts+3849, libc.VaList(bp+8, Xsqlite3_errmsg(tls, (*TFts5Config)(unsafe.Pointer(pConfig)).Fdb)))
+				}
+			} else {
+				rc = SQLITE_OK
+				*(*int32)(__ccgo_ptr(pCsr + 80)) |= int32(FTS5CSR_REQUIRE_DOCSIZE)
+			}
+			break
+		}
+	}
+	return rc
+}
+
+// C documentation
+//
+//	/*
 //	** Return a "position-list blob" corresponding to the current position of
 //	** cursor pCsr via sqlite3_result_blob(). A position-list blob contains
 //	** the current position-list for each phrase in the query associated with
@@ -19410,6 +19817,30 @@ _3:
 _4:
 	;
 	Xsqlite3_result_blob(tls, pCtx, (*(*TFts5Buffer)(__ccgo_ptr(bp))).Fp, (*(*TFts5Buffer)(__ccgo_ptr(bp))).Fn, __ccgo_fp(Xsqlite3_free))
+	return rc
+}
+
+func _fts5PrepareStatement(tls *libc.TLS, ppStmt uintptr, pConfig uintptr, zFmt uintptr, va uintptr) (r int32) {
+	bp := tls.Alloc(16)
+	defer tls.Free(16)
+	var ap Tva_list
+	var pRet, zSql uintptr
+	var rc int32
+	_, _, _, _ = ap, pRet, rc, zSql
+	pRet = uintptr(0)
+	ap = va
+	zSql = Xsqlite3_vmprintf(tls, zFmt, ap)
+	if zSql == uintptr(0) {
+		rc = int32(SQLITE_NOMEM)
+	} else {
+		rc = _sqlite3_prepare_v3__ccgo_gp(tls, (*TFts5Config)(unsafe.Pointer(pConfig)).Fdb, zSql, -int32(1), uint32(SQLITE_PREPARE_PERSISTENT), unsafe.Pointer(&pRet), uintptr(0))
+		if rc != SQLITE_OK {
+			_sqlite3Fts5ConfigErrmsg(tls, pConfig, __ccgo_ts+3849, libc.VaList(bp+8, Xsqlite3_errmsg(tls, (*TFts5Config)(unsafe.Pointer(pConfig)).Fdb)))
+		}
+		Xsqlite3_free(tls, zSql)
+	}
+	_ = ap
+	*(*uintptr)(__ccgo_ptr(ppStmt)) = pRet
 	return rc
 }
 
@@ -25703,6 +26134,22 @@ func _hctIsVarRecords(tls *libc.TLS, aTarget uintptr) (r int32) {
 ** required.
  */
 
+func _hctJournalSetDbError(tls *libc.TLS, db uintptr, rc int32, zFormat uintptr, va uintptr) {
+	bp := tls.Alloc(16)
+	defer tls.Free(16)
+	var ap Tva_list
+	var zErr uintptr
+	_, _ = ap, zErr
+	zErr = uintptr(0)
+	Xsqlite3_mutex_enter(tls, Xsqlite3_db_mutex(tls, db))
+	ap = va
+	zErr = _sqlite3HctVmprintf(tls, zFormat, ap)
+	_sqlite3ErrorWithMsg(tls, db, rc, __ccgo_ts+3849, libc.VaList(bp+8, zErr))
+	Xsqlite3_free(tls, zErr)
+	_ = ap
+	Xsqlite3_mutex_leave(tls, Xsqlite3_db_mutex(tls, db))
+}
+
 // C documentation
 //
 //	/*
@@ -27028,6 +27475,21 @@ func _hctScanOneToSavePages(tls *libc.TLS, p uintptr, pRdr uintptr) (r int32) {
 	_hctRecoverCursorClose(tls, (*THctFreelistCtx)(unsafe.Pointer(p)).Fp, bp)
 	_sqlite3HctDbSetSavePhysical(tls, (*THBtree)(unsafe.Pointer((*THctFreelistCtx)(unsafe.Pointer(p)).Fp)).FpHctDb, uintptr(0), uintptr(0))
 	return rc
+}
+
+func _hctStrdup(tls *libc.TLS, pRc unsafe.Pointer, zIn uintptr) (r uintptr) {
+	bp := tls.Alloc(16)
+	defer tls.Free(16)
+	var zRet uintptr
+	_ = zRet
+	zRet = uintptr(0)
+	if *(*int32)(pRc) == SQLITE_OK {
+		zRet = Xsqlite3_mprintf(tls, __ccgo_ts+3849, libc.VaList(bp+8, zIn))
+		if zRet == uintptr(0) {
+			*(*int32)(pRc) = int32(SQLITE_NOMEM)
+		}
+	}
+	return zRet
 }
 
 // C documentation
@@ -29683,6 +30145,21 @@ func _mallocWithAlarm(tls *libc.TLS, n int32, pp unsafe.Pointer) {
 //	*/
 func _measureAllocationSize(tls *libc.TLS, db unsafe.Pointer, p uintptr) {
 	*(*int32)(__ccgo_ptr(*(*uintptr)(unsafe.Add(db, 816)))) += _sqlite3DbMallocSize(tls, db, p)
+}
+
+// C documentation
+//
+//	/*
+//	** Populate buffer zOut with the full canonical pathname corresponding
+//	** to the pathname in zPath. zOut is guaranteed to point to a buffer
+//	** of at least (INST_MAX_PATHNAME+1) bytes.
+//	*/
+func _memdbFullPathname(tls *libc.TLS, pVfs uintptr, zPath uintptr, nOut int32, zOut uintptr) (r int32) {
+	bp := tls.Alloc(16)
+	defer tls.Free(16)
+	_ = pVfs
+	Xsqlite3_snprintf(tls, nOut, zOut, __ccgo_ts+3849, libc.VaList(bp+8, zPath))
+	return SQLITE_OK
 }
 
 // C documentation
@@ -35646,6 +36123,14 @@ func _sqlite3BtreeUpdateMeta(tls *libc.TLS, p uintptr, a int32, b Tu32) (r int32
 // C documentation
 //
 //	/*
+//	** An array of pointers to extension initializer functions for
+//	** built-in extensions.
+//	*/
+var _sqlite3BuiltinExtensions = [6]uintptr{}
+
+// C documentation
+//
+//	/*
 //	** This routine is called on a collation sequence before it is used to
 //	** check that it is defined. An undefined collation sequence exists when
 //	** a database is loaded that contains references to collation sequences
@@ -35797,7 +36282,7 @@ func _sqlite3ColumnType(tls *libc.TLS, pCol uintptr, zDflt uintptr) (r uintptr) 
 }
 
 func _sqlite3CompileOptions(tls *libc.TLS, pnOpt unsafe.Pointer) (r uintptr) {
-	*(*int32)(pnOpt) = libc.Int32FromUint64(libc.Uint64FromInt64(392) / libc.Uint64FromInt64(8))
+	*(*int32)(pnOpt) = libc.Int32FromUint64(libc.Uint64FromInt64(400) / libc.Uint64FromInt64(8))
 	return uintptr(unsafe.Pointer(&_sqlite3azCompileOpt))
 }
 
@@ -41391,6 +41876,23 @@ func _sqlite3HctDbOpen(tls *libc.TLS, pRc unsafe.Pointer, zFile uintptr, pConfig
 
 func _sqlite3HctDbPagesize(tls *libc.TLS, pDb uintptr) (r int32) {
 	return (*THctDatabase)(unsafe.Pointer(pDb)).Fpgsz
+}
+
+// C documentation
+//
+//	/*
+//	** This function is called by hctree.c as part of committing a transaction
+//	** before anything has been written to the database file. It returns
+//	** SQLITE_BUSY if a read/write conflict was detecting while preparing (running
+//	** the SQL for) the transaction.
+//	*/
+func _sqlite3HctDbPreValidate(tls *libc.TLS, pDb uintptr) (r int32) {
+	bp := tls.Alloc(16)
+	defer tls.Free(16)
+	if (*THctDatabase)(unsafe.Pointer(pDb)).FzCommitMsg != 0 {
+		Xsqlite3_log(tls, libc.Int32FromInt32(SQLITE_BUSY)|libc.Int32FromInt32(2)<<libc.Int32FromInt32(8), __ccgo_ts+3849, libc.VaList(bp+8, (*THctDatabase)(unsafe.Pointer(pDb)).FzCommitMsg))
+	}
+	return (*THctDatabase)(unsafe.Pointer(pDb)).FrcCommit
 }
 
 func _sqlite3HctDbRecordTrim(tls *libc.TLS, pRec uintptr) {
@@ -53464,6 +53966,68 @@ func _sqlite3VtabCreateModule(tls *libc.TLS, db uintptr, zName uintptr, pModule 
 // C documentation
 //
 //	/*
+//	** Check to see if virtual table module pMod can be have an eponymous
+//	** virtual table instance.  If it can, create one if one does not already
+//	** exist. Return non-zero if either the eponymous virtual table instance
+//	** exists when this routine returns or if an attempt to create it failed
+//	** and an error message was left in pParse.
+//	**
+//	** An eponymous virtual table instance is one that is named after its
+//	** module, and more importantly, does not require a CREATE VIRTUAL TABLE
+//	** statement in order to come into existence.  Eponymous virtual table
+//	** instances always exist.  They cannot be DROP-ed.
+//	**
+//	** Any virtual table module for which xConnect and xCreate are the same
+//	** method can have an eponymous virtual table instance.
+//	*/
+func _sqlite3VtabEponymousTableInit(tls *libc.TLS, pParse uintptr, pMod uintptr) (r int32) {
+	bp := tls.Alloc(16)
+	defer tls.Free(16)
+	var db, pModule, pTab, zErr uintptr
+	var rc int32
+	_, _, _, _, _ = db, pModule, pTab, rc, zErr
+	pModule = (*TModule)(unsafe.Pointer(pMod)).FpModule
+	zErr = uintptr(0)
+	db = (*TParse)(unsafe.Pointer(pParse)).Fdb
+	if (*TModule)(unsafe.Pointer(pMod)).FpEpoTab != 0 {
+		return int32(1)
+	}
+	if (*Tsqlite3_module)(unsafe.Pointer(pModule)).FxCreate != uintptr(0) && (*Tsqlite3_module)(unsafe.Pointer(pModule)).FxCreate != (*Tsqlite3_module)(unsafe.Pointer(pModule)).FxConnect {
+		return 0
+	}
+	pTab = _sqlite3DbMallocZero(tls, db, uint64(120))
+	if pTab == uintptr(0) {
+		return 0
+	}
+	(*TTable)(unsafe.Pointer(pTab)).FzName = _sqlite3DbStrDup(tls, db, (*TModule)(unsafe.Pointer(pMod)).FzName)
+	if (*TTable)(unsafe.Pointer(pTab)).FzName == uintptr(0) {
+		_sqlite3DbFree__ccgo_gp(tls, unsafe.Pointer(db), pTab)
+		return 0
+	}
+	(*TModule)(unsafe.Pointer(pMod)).FpEpoTab = pTab
+	(*TTable)(unsafe.Pointer(pTab)).FnTabRef = uint32(1)
+	(*TTable)(unsafe.Pointer(pTab)).FeTabType = uint8(TABTYP_VTAB)
+	(*TTable)(unsafe.Pointer(pTab)).FpSchema = (*(*TDb)(__ccgo_ptr((*Tsqlite3)(unsafe.Pointer(db)).FaDb))).FpSchema
+	(*TTable)(unsafe.Pointer(pTab)).FiPKey = int16(-int32(1))
+	*(*Tu32)(__ccgo_ptr(pTab + 48)) |= uint32(TF_Eponymous)
+	_addModuleArgument(tls, pParse, pTab, _sqlite3DbStrDup(tls, db, (*TTable)(unsafe.Pointer(pTab)).FzName))
+	_addModuleArgument(tls, pParse, pTab, uintptr(0))
+	_addModuleArgument(tls, pParse, pTab, _sqlite3DbStrDup(tls, db, (*TTable)(unsafe.Pointer(pTab)).FzName))
+	(*Tsqlite3)(unsafe.Pointer(db)).FnSchemaLock = (*Tsqlite3)(unsafe.Pointer(db)).FnSchemaLock + 1
+	rc = _vtabCallConstructor(tls, db, pTab, pMod, (*Tsqlite3_module)(unsafe.Pointer(pModule)).FxConnect, unsafe.Pointer(&zErr))
+	(*Tsqlite3)(unsafe.Pointer(db)).FnSchemaLock = (*Tsqlite3)(unsafe.Pointer(db)).FnSchemaLock - 1
+	if rc != 0 {
+		_sqlite3ErrorMsg(tls, unsafe.Pointer(pParse), __ccgo_ts+3849, libc.VaList(bp+8, zErr))
+		(*TParse)(unsafe.Pointer(pParse)).Frc = rc
+		_sqlite3DbFree__ccgo_gp(tls, unsafe.Pointer(db), zErr)
+		_sqlite3VtabEponymousTableClear(tls, db, pMod)
+	}
+	return int32(1)
+}
+
+// C documentation
+//
+//	/*
 //	** Make sure virtual table pTab is contained in the pParse->apVirtualLock[]
 //	** array so that an OP_VBegin will get generated for it.  Add pTab to the
 //	** array if it is missing.  If pTab is already in the array, this routine
@@ -55787,6 +56351,29 @@ func _treeNodeUnref(tls *libc.TLS, pNode uintptr) {
 	}
 }
 
+// C documentation
+//
+//	/*
+//	** SQLite calls this function immediately after a call to unixDlSym() or
+//	** unixDlOpen() fails (returns a null pointer). If a more detailed error
+//	** message is available, it is written to zBufOut. If no error message
+//	** is available, zBufOut is left unmodified and SQLite uses a default
+//	** error message.
+//	*/
+func _unixDlError(tls *libc.TLS, NotUsed uintptr, nBuf int32, zBufOut uintptr) {
+	bp := tls.Alloc(16)
+	defer tls.Free(16)
+	var zErr uintptr
+	_ = zErr
+	_ = NotUsed
+	_unixEnterMutex(tls)
+	zErr = libc.Xdlerror(tls)
+	if zErr != 0 {
+		Xsqlite3_snprintf(tls, nBuf, zBufOut, __ccgo_ts+3849, libc.VaList(bp+8, zErr))
+	}
+	_unixLeaveMutex(tls)
+}
+
 func _unixMutexFreeShmlock(tls *libc.TLS, pFd uintptr, ofst int32, n int32, flags int32) (r int32) {
 	var _o, _o1, iNew, iOld, iOld1 Tu32
 	var aMap [9]struct {
@@ -56540,6 +57127,57 @@ func _vdbeSorterFlushPMA(tls *libc.TLS, pSorter uintptr) (r int32) {
 			rc = _vdbeSorterCreateThread(tls, pTask, __ccgo_fp(_vdbeSorterFlushThread), pCtx)
 		}
 	}
+	return rc
+}
+
+// C documentation
+//
+//	/*
+//	** The table object reference passed as the second argument to this function
+//	** must represent a virtual table. This function invokes the xBestIndex()
+//	** method of the virtual table with the sqlite3_index_info object that
+//	** comes in as the 3rd argument to this function.
+//	**
+//	** If an error occurs, pParse is populated with an error message and an
+//	** appropriate error code is returned.  A return of SQLITE_CONSTRAINT from
+//	** xBestIndex is not considered an error.  SQLITE_CONSTRAINT indicates that
+//	** the current configuration of "unusable" flags in sqlite3_index_info can
+//	** not result in a valid plan.
+//	**
+//	** Whether or not an error is returned, it is the responsibility of the
+//	** caller to eventually free p->idxStr if p->needToFreeIdxStr indicates
+//	** that this is required.
+//	*/
+func _vtabBestIndex(tls *libc.TLS, pParse uintptr, pTab uintptr, p uintptr) (r int32) {
+	bp := tls.Alloc(16)
+	defer tls.Free(16)
+	var pVtab uintptr
+	var rc int32
+	_, _ = pVtab, rc
+	pVtab = (*TVTable)(unsafe.Pointer(_sqlite3GetVTable(tls, (*TParse)(unsafe.Pointer(pParse)).Fdb, pTab))).FpVtab
+	(*Tsqlite3)(unsafe.Pointer((*TParse)(unsafe.Pointer(pParse)).Fdb)).FnSchemaLock = (*Tsqlite3)(unsafe.Pointer((*TParse)(unsafe.Pointer(pParse)).Fdb)).FnSchemaLock + 1
+	rc = (*(*func(*libc.TLS, uintptr, uintptr) int32)(unsafe.Pointer(&struct{ uintptr }{(*Tsqlite3_module)(unsafe.Pointer((*Tsqlite3_vtab)(unsafe.Pointer(pVtab)).FpModule)).FxBestIndex})))(tls, pVtab, p)
+	(*Tsqlite3)(unsafe.Pointer((*TParse)(unsafe.Pointer(pParse)).Fdb)).FnSchemaLock = (*Tsqlite3)(unsafe.Pointer((*TParse)(unsafe.Pointer(pParse)).Fdb)).FnSchemaLock - 1
+	if rc != SQLITE_OK && rc != int32(SQLITE_CONSTRAINT) {
+		if rc == int32(SQLITE_NOMEM) {
+			_sqlite3OomFault(tls, (*TParse)(unsafe.Pointer(pParse)).Fdb)
+		} else {
+			if !((*Tsqlite3_vtab)(unsafe.Pointer(pVtab)).FzErrMsg != 0) {
+				_sqlite3ErrorMsg(tls, unsafe.Pointer(pParse), __ccgo_ts+3849, libc.VaList(bp+8, _sqlite3ErrStr(tls, rc)))
+			} else {
+				_sqlite3ErrorMsg(tls, unsafe.Pointer(pParse), __ccgo_ts+3849, libc.VaList(bp+8, (*Tsqlite3_vtab)(unsafe.Pointer(pVtab)).FzErrMsg))
+			}
+		}
+	}
+	if (*TVTable)(unsafe.Pointer((*(*struct {
+		FnArg  int32
+		FazArg uintptr
+		Fp     uintptr
+	})(unsafe.Pointer(pTab + 64))).Fp)).FbAllSchemas != 0 {
+		_sqlite3VtabUsesAllSchemas(tls, pParse)
+	}
+	Xsqlite3_free(tls, (*Tsqlite3_vtab)(unsafe.Pointer(pVtab)).FzErrMsg)
+	(*Tsqlite3_vtab)(unsafe.Pointer(pVtab)).FzErrMsg = uintptr(0)
 	return rc
 }
 
@@ -69982,6 +70620,185 @@ func init() {
 /* #include "hctInt.h" */
 
 func init() {
+	p := unsafe.Pointer(&_dbpage_module)
+	*(*uintptr)(unsafe.Add(p, 8)) = __ccgo_fp(_dbpageConnect)
+	*(*uintptr)(unsafe.Add(p, 16)) = __ccgo_fp(_dbpageConnect)
+	*(*uintptr)(unsafe.Add(p, 24)) = __ccgo_fp(_dbpageBestIndex)
+	*(*uintptr)(unsafe.Add(p, 32)) = __ccgo_fp(_dbpageDisconnect)
+	*(*uintptr)(unsafe.Add(p, 40)) = __ccgo_fp(_dbpageDisconnect)
+	*(*uintptr)(unsafe.Add(p, 48)) = __ccgo_fp(_dbpageOpen)
+	*(*uintptr)(unsafe.Add(p, 56)) = __ccgo_fp(_dbpageClose)
+	*(*uintptr)(unsafe.Add(p, 64)) = __ccgo_fp(_dbpageFilter)
+	*(*uintptr)(unsafe.Add(p, 72)) = __ccgo_fp(_dbpageNext)
+	*(*uintptr)(unsafe.Add(p, 80)) = __ccgo_fp(_dbpageEof)
+	*(*uintptr)(unsafe.Add(p, 88)) = __ccgo_fp(_dbpageColumn)
+	*(*uintptr)(unsafe.Add(p, 96)) = __ccgo_fp(_dbpageRowid)
+	*(*uintptr)(unsafe.Add(p, 104)) = __ccgo_fp(_dbpageUpdate)
+	*(*uintptr)(unsafe.Add(p, 112)) = __ccgo_fp(_dbpageBegin)
+	*(*uintptr)(unsafe.Add(p, 120)) = __ccgo_fp(_dbpageSync)
+	*(*uintptr)(unsafe.Add(p, 176)) = __ccgo_fp(_dbpageRollbackTo)
+}
+
+/************** End of dbpage.c **********************************************/
+/************** Begin file carray.c ******************************************/
+/*
+** 2016-06-29
+**
+** The author disclaims copyright to this source code.  In place of
+** a legal notice, here is a blessing:
+**
+**    May you do good and not evil.
+**    May you find forgiveness for yourself and forgive others.
+**    May you share freely, never taking more than you give.
+**
+*************************************************************************
+**
+** This file implements a table-valued-function that
+** returns the values in a C-language array.
+** Examples:
+**
+**      SELECT * FROM carray($ptr,5)
+**
+** The query above returns 5 integers contained in a C-language array
+** at the address $ptr.  $ptr is a pointer to the array of integers.
+** The pointer value must be assigned to $ptr using the
+** sqlite3_bind_pointer() interface with a pointer type of "carray".
+** For example:
+**
+**    static int aX[] = { 53, 9, 17, 2231, 4, 99 };
+**    int i = sqlite3_bind_parameter_index(pStmt, "$ptr");
+**    sqlite3_bind_pointer(pStmt, i, aX, "carray", 0);
+**
+** There is an optional third parameter to determine the datatype of
+** the C-language array.  Allowed values of the third parameter are
+** 'int32', 'int64', 'double', 'char*', 'struct iovec'.  Example:
+**
+**      SELECT * FROM carray($ptr,10,'char*');
+**
+** The default value of the third parameter is 'int32'.
+**
+** HOW IT WORKS
+**
+** The carray "function" is really a virtual table with the
+** following schema:
+**
+**     CREATE TABLE carray(
+**       value,
+**       pointer HIDDEN,
+**       count HIDDEN,
+**       ctype TEXT HIDDEN
+**     );
+**
+** If the hidden columns "pointer" and "count" are unconstrained, then
+** the virtual table has no rows.  Otherwise, the virtual table interprets
+** the integer value of "pointer" as a pointer to the array and "count"
+** as the number of elements in the array.  The virtual table steps through
+** the array, element by element.
+ */
+
+/************** End of carray.c **********************************************/
+/************** Begin file sqlite3session.c **********************************/
+
+/************** End of sqlite3session.c **************************************/
+/************** Begin file fts5.c ********************************************/
+
+/*
+** This, the "fts5.c" source file, is a composite file that is itself
+** assembled from the following files:
+**
+**    fts5.h
+**    fts5Int.h
+**    fts5parse.h          <--- Generated from fts5parse.y by Lemon
+**    fts5parse.c          <--- Generated from fts5parse.y by Lemon
+**    fts5_aux.c
+**    fts5_buffer.c
+**    fts5_config.c
+**    fts5_expr.c
+**    fts5_hash.c
+**    fts5_index.c
+**    fts5_main.c
+**    fts5_storage.c
+**    fts5_tokenize.c
+**    fts5_unicode2.c
+**    fts5_varint.c
+**    fts5_vocab.c
+ */
+
+/*
+** 2014 May 31
+**
+** The author disclaims copyright to this source code.  In place of
+** a legal notice, here is a blessing:
+**
+**    May you do good and not evil.
+**    May you find forgiveness for yourself and forgive others.
+**    May you share freely, never taking more than you give.
+**
+******************************************************************************
+**
+** Interfaces to extend FTS5. Using the interfaces defined in this file,
+** FTS5 may be extended with:
+**
+**     * custom tokenizers, and
+**     * custom auxiliary functions.
+ */
+
+/*
+** 2014 May 31
+**
+** The author disclaims copyright to this source code.  In place of
+** a legal notice, here is a blessing:
+**
+**    May you do good and not evil.
+**    May you find forgiveness for yourself and forgive others.
+**    May you share freely, never taking more than you give.
+**
+******************************************************************************
+**
+ */
+
+/* #include "fts5.h" */
+/* #include "sqlite3ext.h" */
+
+/* #include <string.h> */
+/* #include <assert.h> */
+/* #include <stddef.h> */
+
+/*
+** Constants for the largest and smallest possible 32-bit signed integers.
+ */
+
+/* Truncate very long tokens to this many bytes. Hard limit is
+** (65536-1-1-4-9)==65521 bytes. The limiting factor is the 16-bit offset
+** field that occurs at the start of each leaf page (see fts5_index.c). */
+
+/*
+** Maximum number of prefix indexes on single FTS5 table. This must be
+** less than 32. If it is set to anything large than that, an #error
+** directive in fts5_index.c will cause the build to fail.
+ */
+
+/*
+** Maximum segments permitted in a single index
+ */
+
+/* Name of rank and rowid columns */
+
+/*
+** The assert_nc() macro is similar to the assert() macro, except that it
+** is used for assert() conditions that are true only if it can be
+** guranteed that the database is not corrupt.
+ */
+
+/*
+** A version of memcmp() that does not cause asan errors if one of the pointer
+** parameters is NULL and the number of bytes to compare is zero.
+ */
+
+/* Mark a function parameter as unused, to suppress nuisance compiler
+** warnings. */
+
+func init() {
 	p := unsafe.Pointer(&_fts5Vocab)
 	*(*uintptr)(unsafe.Add(p, 8)) = __ccgo_fp(_fts5VocabCreateMethod)
 	*(*uintptr)(unsafe.Add(p, 16)) = __ccgo_fp(_fts5VocabConnectMethod)
@@ -70536,6 +71353,16 @@ func init() {
 }
 
 func init() {
+	p := unsafe.Pointer(&_sqlite3BuiltinExtensions)
+	*(*uintptr)(unsafe.Add(p, 0)) = __ccgo_fp(_sqlite3Fts5Init)
+	*(*uintptr)(unsafe.Add(p, 8)) = __ccgo_fp(_sqlite3RtreeInit)
+	*(*uintptr)(unsafe.Add(p, 16)) = __ccgo_fp(_sqlite3DbpageRegister)
+	*(*uintptr)(unsafe.Add(p, 24)) = __ccgo_fp(_sqlite3TestExtInit)
+	*(*uintptr)(unsafe.Add(p, 32)) = __ccgo_fp(_sqlite3HctVtabInit)
+	*(*uintptr)(unsafe.Add(p, 40)) = __ccgo_fp(_sqlite3ConcurrentRegister)
+}
+
+func init() {
 	p := unsafe.Pointer(&_hctentryModule)
 	*(*uintptr)(unsafe.Add(p, 16)) = __ccgo_fp(_hctentryConnect)
 	*(*uintptr)(unsafe.Add(p, 24)) = __ccgo_fp(_hctentryBestIndex)
@@ -70570,15 +71397,6 @@ func init() {
 	*(*uintptr)(unsafe.Add(p, 80)) = __ccgo_fp(_hctdbEof)
 	*(*uintptr)(unsafe.Add(p, 88)) = __ccgo_fp(_hctdbColumn)
 	*(*uintptr)(unsafe.Add(p, 96)) = __ccgo_fp(_hctdbRowid)
-}
-
-func init() {
-	p := unsafe.Pointer(&_sqlite3BuiltinExtensions)
-	*(*uintptr)(unsafe.Add(p, 0)) = __ccgo_fp(_sqlite3Fts5Init)
-	*(*uintptr)(unsafe.Add(p, 8)) = __ccgo_fp(_sqlite3RtreeInit)
-	*(*uintptr)(unsafe.Add(p, 16)) = __ccgo_fp(_sqlite3TestExtInit)
-	*(*uintptr)(unsafe.Add(p, 24)) = __ccgo_fp(_sqlite3HctVtabInit)
-	*(*uintptr)(unsafe.Add(p, 32)) = __ccgo_fp(_sqlite3ConcurrentRegister)
 }
 
 func init() {

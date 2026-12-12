@@ -10,6 +10,8 @@ import (
 	"modernc.org/libc"
 )
 
+const CHAR_BIT = 8
+
 const CLOCKS_PER_SEC = 100
 
 const CLOCK_MONOTONIC = 3
@@ -18,7 +20,19 @@ const DL_GETERRNO = 1
 
 const DL_LAZY = 1
 
+const INT_MAX = 2147483647
+
+const INT_MIN = -2147483648
+
+const LLONG_MAX = 9223372036854775807
+
+const LLONG_MIN = -9223372036854775808
+
 const LONG_BIT = 64
+
+const LONG_MAX = 9223372036854775807
+
+const LONG_MIN = -9223372036854775808
 
 const MADV_FREE = 6
 
@@ -33,6 +47,14 @@ const MAP_INHERIT_SHARE = 0
 const QUAD_MAX = 9223372036854775807
 
 const QUAD_MIN = -9223372036854775808
+
+const SCHAR_MAX = 127
+
+const SCHAR_MIN = -128
+
+const SHRT_MAX = 32767
+
+const SHRT_MIN = -32768
 
 const SIZE_T_MAX = 18446744073709551615
 
@@ -84,7 +106,17 @@ type TunixFile = struct {
 	FdeviceCharacteristics int32
 }
 
+const UCHAR_MAX = 255
+
+const UINT_MAX = 4294967295
+
+const ULLONG_MAX = 18446744073709551615
+
+const ULONG_MAX = 18446744073709551615
+
 const UQUAD_MAX = 18446744073709551615
+
+const USHRT_MAX = 65535
 
 const WORD_BIT = 32
 

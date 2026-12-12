@@ -1407,6 +1407,8 @@ const _SC_XOPEN_XPG3 = 99
 
 const _SC_XOPEN_XPG4 = 100
 
+const _STDC_PREDEF_H = 1
+
 const _XOPEN_UNIX = 1
 
 const _XOPEN_VERSION = 700
@@ -1416,6 +1418,16 @@ const __BIG_ENDIAN = 4321
 const __LITTLE_ENDIAN = 1234
 
 const __PDP_ENDIAN = 3412
+
+const __STDC_IEC_559_COMPLEX__ = 1
+
+const __STDC_IEC_559__ = 1
+
+const __STDC_IEC_60559_BFP__ = 201404
+
+const __STDC_IEC_60559_COMPLEX__ = 201404
+
+const __STDC_ISO_10646__ = 201706
 
 const __USE_TIME_BITS64 = 1
 

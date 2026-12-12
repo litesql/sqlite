@@ -4,16 +4,6 @@
 
 package sqlite3
 
-const __GCC_ATOMIC_CHAR8_T_LOCK_FREE = 2
-
-const __GNUC__ = 16
-
-const __GXX_ABI_VERSION = 1021
-
-const __STDC_VERSION__ = 202311
-
-const __VERSION__ = "16.2.0"
-
 /* Static mutexes - those with IDs of 2 or more...
  **
  ** The ALIGN128 macro attempts to force 128-byte alignment on mutexes,
@@ -28,13 +18,3 @@ var _aMutex = [12]struct {
 	Fm           Tsqlite3_mutex
 	F__ccgo_pad2 [88]byte
 }{}
-
-const false1 = 0
-
-const nullptr = 0
-
-const true1 = 1
-
-const wsdStat = "sqlite3Stat"
-
-/* C23 keywords, no longer defined as macros by <stdbool.h> and <stddef.h>. */

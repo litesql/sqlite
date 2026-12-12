@@ -107,6 +107,8 @@ type Ttimeval = struct {
 	Ftv_usec      Tsuseconds_t
 }
 
+const WCHAR_MIN = 2147483648
+
 func Xsqlite3_bind_int64(tls *libc.TLS, pStmt uintptr, i int32, iValue Tsqlite_int64) (r int32) {
 	bp := tls.Alloc(16)
 	defer tls.Free(16)

@@ -62,6 +62,8 @@ type Tet_info = struct {
 //	*/
 var Xsqlite3_version = [7]uint8{'3', '.', '5', '4', '.', '1'}
 
+const __CHAR_UNSIGNED__ = 1
+
 // C documentation
 //
 //	/*

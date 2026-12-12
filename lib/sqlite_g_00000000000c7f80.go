@@ -15,3 +15,5 @@ const WINT_MIN = 0
 const _POSIX_MONOTONIC_CLOCK = 200809
 
 const _POSIX_TIMERS = 200809
+
+const __WINT_MIN__ = 0

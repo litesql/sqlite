@@ -11,43 +11,110 @@
 #
 all:
 
-.PHONY: ccgo
-ccgo: sqlite3.c
+UNDUP = modernc.org/undup@v0.0.5
+
+CCGO_COMMON_FLAGS = \
+  --package-name sqlite3 \
+  --prefix-enumerator=_ \
+  --prefix-external=X \
+  --prefix-field=F \
+  --prefix-static-internal=_ \
+  --prefix-static-none=_ \
+  --prefix-tagged-enum=_ \
+  --prefix-tagged-struct=T \
+  --prefix-tagged-union=T \
+  --prefix-typename=T \
+  --prefix-undefined=_ \
+  -extended-errors \
+  -eval-all-macros \
+  -mlong-double-64 \
+  -DLONGDOUBLE_TYPE=double \
+  -DSQLITE_DISABLE_INTRINSIC \
+  -D__STRICT_ANSI__ \
+  -D_Float32=float \
+  -D_Float64=double \
+  '-D__sync_bool_compare_and_swap(p,o,n)=({ __typeof__(*(p)) _o = (o); __sync_val_compare_and_swap((p), _o, (n)) == _o; })' \
+  -DSQLITE_THREADSAFE=1 \
+  -DSQLITE_ENABLE_MATH_FUNCTIONS \
+  -DSQLITE_ENABLE_FTS5 \
+  -DSQLITE_ENABLE_RTREE \
+  -DSQLITE_ENABLE_PREUPDATE_HOOK \
+  -DSQLITE_ENABLE_UNLOCK_NOTIFY \
+  -DSQLITE_ENABLE_DBPAGE_VTAB \
+  -DSQLITE_OMIT_TRUNCATE_OPTIMIZATION \
+  -DSQLITE_DEFAULT_MEMSTATUS=0 \
+  -DSQLITE_TRACE_SIZE_LIMIT=15 \
+  -DSQLITE_ENABLE_COLUMN_METADATA=1
+
+CCGO_TYPE_ALIASES = \ntype sqlite3_index_constraint = Tsqlite3_index_constraint\ntype sqlite3_index_orderby = Tsqlite3_index_orderby\ntype sqlite3_index_constraint_usage = Tsqlite3_index_constraint_usage\ntype sqlite3_int64 = Tsqlite3_int64\ntype sqlite3_mutex_methods = Tsqlite3_mutex_methods\ntype sqlite3_value = Tsqlite3_value\ntype sqlite3_index_info = Tsqlite3_index_info\ntype sqlite3_module = Tsqlite3_module\ntype sqlite3_vtab = Tsqlite3_vtab\ntype sqlite3_vtab_cursor = Tsqlite3_vtab_cursor\n\ntype Sqlite3_int64 = sqlite3_int64\ntype Sqlite3_mutex_methods = sqlite3_mutex_methods\ntype Sqlite3_value = sqlite3_value\ntype Sqlite3_index_info = sqlite3_index_info\ntype Sqlite3_module = sqlite3_module\ntype Sqlite3_vtab = sqlite3_vtab\ntype Sqlite3_vtab_cursor = sqlite3_vtab_cursor\n
+
+.PHONY: ccgo ccgo-linux ccgo-darwin ccgo-linux-amd64 ccgo-linux-arm64 ccgo-darwin-amd64 ccgo-darwin-arm64
+
+ccgo-linux-amd64: sqlite3.c
 	ccgo \
+	  --goos=linux \
+	  --goarch=amd64 \
 	  -o sqlite_linux_amd64.go \
-	  --package-name sqlite3 \
-	  --prefix-enumerator=_ \
-	  --prefix-external=X \
-	  --prefix-field=F \
-	  --prefix-static-internal=_ \
-	  --prefix-static-none=_ \
-	  --prefix-tagged-enum=_ \
-	  --prefix-tagged-struct=T \
-	  --prefix-tagged-union=T \
-	  --prefix-typename=T \
-	  --prefix-undefined=_ \
-	  -extended-errors \
-	  -eval-all-macros \
-	  -mlong-double-64 \
-	  -DLONGDOUBLE_TYPE=double \
-	  -DSQLITE_DISABLE_INTRINSIC \
-	  -D__STRICT_ANSI__ \
-	  -D_Float32=float \
-	  -D_Float64=double \
-	  '-D__sync_bool_compare_and_swap(p,o,n)=({ __typeof__(*(p)) _o = (o); __sync_val_compare_and_swap((p), _o, (n)) == _o; })' \
-	  -DSQLITE_THREADSAFE=1 \
-	  -DSQLITE_ENABLE_MATH_FUNCTIONS \
-	  -DSQLITE_ENABLE_FTS5 \
-	  -DSQLITE_ENABLE_RTREE \
-	  -DSQLITE_ENABLE_PREUPDATE_HOOK \
-	  -DSQLITE_ENABLE_UNLOCK_NOTIFY \
-	  -DSQLITE_OMIT_TRUNCATE_OPTIMIZATION \
-	  -DSQLITE_DEFAULT_MEMSTATUS=0 \
-	  -DSQLITE_TRACE_SIZE_LIMIT=15 \
-	  -DSQLITE_ENABLE_COLUMN_METADATA=1 \
+	  $(CCGO_COMMON_FLAGS) \
 	  sqlite3.c
 	sed -i '/^const SQLITE_STATIC /d; /^const SQLITE_TRANSIENT /d' sqlite_linux_amd64.go
-	printf '\ntype sqlite3_index_constraint = Tsqlite3_index_constraint\ntype sqlite3_index_orderby = Tsqlite3_index_orderby\ntype sqlite3_index_constraint_usage = Tsqlite3_index_constraint_usage\ntype sqlite3_int64 = Tsqlite3_int64\ntype sqlite3_mutex_methods = Tsqlite3_mutex_methods\ntype sqlite3_value = Tsqlite3_value\ntype sqlite3_index_info = Tsqlite3_index_info\ntype sqlite3_module = Tsqlite3_module\ntype sqlite3_vtab = Tsqlite3_vtab\ntype sqlite3_vtab_cursor = Tsqlite3_vtab_cursor\n\ntype Sqlite3_int64 = sqlite3_int64\ntype Sqlite3_mutex_methods = sqlite3_mutex_methods\ntype Sqlite3_value = sqlite3_value\ntype Sqlite3_index_info = sqlite3_index_info\ntype Sqlite3_module = sqlite3_module\ntype Sqlite3_vtab = sqlite3_vtab\ntype Sqlite3_vtab_cursor = sqlite3_vtab_cursor\n' >> sqlite_linux_amd64.go
+	printf '$(CCGO_TYPE_ALIASES)' >> sqlite_linux_amd64.go
+
+ccgo-linux-arm64: sqlite3.c
+	ccgo \
+	  --goos=linux \
+	  --goarch=arm64 \
+	  -o sqlite_linux_arm64.go \
+	  $(CCGO_COMMON_FLAGS) \
+	  -ignore-unsupported-alignment \
+	  -D_Float16=short \
+	  -D__bf16=short \
+	  -DHAVE_USLEEP \
+	  -D_LARGEFILE64_SOURCE \
+	  -DSQLITE_OS_UNIX=1 \
+	  sqlite3.c
+	sed -i '/^const SQLITE_STATIC /d; /^const SQLITE_TRANSIENT /d' sqlite_linux_arm64.go
+	printf '$(CCGO_TYPE_ALIASES)' >> sqlite_linux_arm64.go
+
+ccgo-darwin-amd64: sqlite3.c
+	CC="$$PWD/darwin-cc-amd64" ccgo \
+	  --goos=darwin \
+	  --goarch=amd64 \
+	  -o sqlite_darwin_amd64.go \
+	  $(CCGO_COMMON_FLAGS) \
+	  -ignore-link-errors \
+	  -DHAVE_USLEEP \
+	  -DSQLITE_WITHOUT_ZONEMALLOC \
+	  -DSQLITE_OS_UNIX=1 \
+	  -DSQLITE_MUTEX_NOOP \
+	  sqlite3.c
+	sed -i '/^const SQLITE_STATIC /d; /^const SQLITE_TRANSIENT /d' sqlite_darwin_amd64.go
+	printf '$(CCGO_TYPE_ALIASES)' >> sqlite_darwin_amd64.go
+
+ccgo-darwin-arm64: sqlite3.c
+	CC="$$PWD/darwin-cc-arm64" ccgo \
+	  --goos=darwin \
+	  --goarch=arm64 \
+	  -o sqlite_darwin_arm64.go \
+	  $(CCGO_COMMON_FLAGS) \
+	  -ignore-link-errors \
+	  -DHAVE_USLEEP \
+	  -DSQLITE_WITHOUT_ZONEMALLOC \
+	  -DSQLITE_OS_UNIX=1 \
+	  -DSQLITE_MUTEX_NOOP \
+	  sqlite3.c
+	sed -i '/^const SQLITE_STATIC /d; /^const SQLITE_TRANSIENT /d' sqlite_darwin_arm64.go
+	printf '$(CCGO_TYPE_ALIASES)' >> sqlite_darwin_arm64.go
+
+ccgo-linux: ccgo-linux-amd64 ccgo-linux-arm64
+
+ccgo-darwin: ccgo-darwin-amd64 ccgo-darwin-arm64
+
+ccgo: ccgo-linux ccgo-darwin
+	cd ../.. && go run $(UNDUP) -expand -dir lib
+	mv sqlite_linux_amd64.go sqlite_linux_arm64.go sqlite_darwin_amd64.go sqlite_darwin_arm64.go ../../lib/
+	cd ../.. && go run $(UNDUP) -dir lib
+	"$$(go env GOROOT)/bin/gofmt" -s -w ../../lib/sqlite*.go
 
 ########################################################################
 # Maintenance reminders:

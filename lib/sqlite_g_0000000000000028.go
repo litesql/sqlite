@@ -1169,6 +1169,12 @@ diff_out:
 
 const _NFDBITS = 64
 
+const __INT64_C_SUFFIX__ = "L"
+
+const __INT64_FMTd__ = "ld"
+
+const __INT64_FMTi__ = "li"
+
 const __LONG_BIT = 64
 
 const __LONG_MIN = -9223372036854775808
@@ -1176,6 +1182,16 @@ const __LONG_MIN = -9223372036854775808
 const __SIZE_T_MAX = 18446744073709551615
 
 const __SSIZE_MAX = 9223372036854775807
+
+const __UINT64_C_SUFFIX__ = "UL"
+
+const __UINT64_FMTX__ = "lX"
+
+const __UINT64_FMTo__ = "lo"
+
+const __UINT64_FMTu__ = "lu"
+
+const __UINT64_FMTx__ = "lx"
 
 const __ULONG_MAX = 18446744073709551615
 

@@ -4,6 +4,30 @@
 
 package sqlite3
 
+const __INT_FAST64_FMTd__ = "ld"
+
+const __INT_FAST64_FMTi__ = "li"
+
+const __INT_LEAST64_FMTd__ = "ld"
+
+const __INT_LEAST64_FMTi__ = "li"
+
+const __UINT_FAST64_FMTX__ = "lX"
+
+const __UINT_FAST64_FMTo__ = "lo"
+
+const __UINT_FAST64_FMTu__ = "lu"
+
+const __UINT_FAST64_FMTx__ = "lx"
+
+const __UINT_LEAST64_FMTX__ = "lX"
+
+const __UINT_LEAST64_FMTo__ = "lo"
+
+const __UINT_LEAST64_FMTu__ = "lu"
+
+const __UINT_LEAST64_FMTx__ = "lx"
+
 type t__key_t = int64
 
 type t__ptrdiff_t = int64

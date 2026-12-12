@@ -10,6 +10,10 @@ import (
 	"modernc.org/libc"
 )
 
+const CHAR_MAX = 127
+
+const CHAR_MIN = -128
+
 // C documentation
 //
 //	/*

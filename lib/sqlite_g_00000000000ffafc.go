@@ -280,12 +280,6 @@ type Cte = TCte
 
 type CteUse = TCteUse
 
-const DBPAGE_COLUMN_DATA = 1
-
-const DBPAGE_COLUMN_PGNO = 0
-
-const DBPAGE_COLUMN_SCHEMA = 2
-
 const DBSTAT_PAGE_PADDING_BYTES = 256
 
 type DateTime = TDateTime
@@ -1432,8 +1426,6 @@ const SQLITE_CHANGESET_OMIT = 0
 
 const SQLITE_CHANGESET_REPLACE = 1
 
-const SQLITE_ENABLE_DBPAGE_VTAB = 1
-
 const SQLITE_ENABLE_DBSTAT_VTAB = 1
 
 const SQLITE_ENABLE_GEOPOLY = 1
@@ -1710,13 +1702,6 @@ type TDbpageCursor = struct {
 	FpPage1 uintptr
 	FiDb    int32
 	FszPage int32
-}
-
-type TDbpageTable = struct {
-	Fbase      Tsqlite3_vtab
-	Fdb        uintptr
-	FiDbTrunc  int32
-	FpgnoTrunc TPgno
 }
 
 const TERM_HIGHTRUTH = 16384
@@ -5852,79 +5837,6 @@ func _daysOfMonth(tls *libc.TLS, Y int32, M int32) (r int32) {
 	return r
 }
 
-func _dbpageBegin(tls *libc.TLS, pVtab uintptr) (r int32) {
-	var pTab uintptr
-	_ = pTab
-	pTab = pVtab
-	(*TDbpageTable)(unsafe.Pointer(pTab)).FpgnoTrunc = uint32(0)
-	return SQLITE_OK
-}
-
-// C documentation
-//
-//	/*
-//	** Close a dbpagevfs cursor.
-//	*/
-func _dbpageClose(tls *libc.TLS, pCursor uintptr) (r int32) {
-	var pCsr uintptr
-	_ = pCsr
-	pCsr = pCursor
-	if (*TDbpageCursor)(unsafe.Pointer(pCsr)).FpPage1 != 0 {
-		_sqlite3PagerUnrefPageOne(tls, (*TDbpageCursor)(unsafe.Pointer(pCsr)).FpPage1)
-	}
-	Xsqlite3_free(tls, pCsr)
-	return SQLITE_OK
-}
-
-// C documentation
-//
-//	/*
-//	** Disconnect from or destroy a dbpagevfs virtual table.
-//	*/
-func _dbpageDisconnect(tls *libc.TLS, pVtab uintptr) (r int32) {
-	Xsqlite3_free(tls, pVtab)
-	return SQLITE_OK
-}
-
-func _dbpageEof(tls *libc.TLS, pCursor uintptr) (r int32) {
-	var pCsr uintptr
-	_ = pCsr
-	pCsr = pCursor
-	return libc.BoolInt32((*TDbpageCursor)(unsafe.Pointer(pCsr)).Fpgno > (*TDbpageCursor)(unsafe.Pointer(pCsr)).FmxPgno)
-}
-
-// C documentation
-//
-//	/*
-//	** Move a dbpagevfs cursor to the next entry in the file.
-//	*/
-func _dbpageNext(tls *libc.TLS, pCursor uintptr) (r int32) {
-	var pCsr uintptr
-	var rc int32
-	_, _ = pCsr, rc
-	rc = SQLITE_OK
-	pCsr = pCursor
-	(*TDbpageCursor)(unsafe.Pointer(pCsr)).Fpgno = (*TDbpageCursor)(unsafe.Pointer(pCsr)).Fpgno + 1
-	return rc
-}
-
-// C documentation
-//
-//	/* Cancel any pending truncate.
-//	*/
-func _dbpageRollbackTo(tls *libc.TLS, pVtab uintptr, notUsed1 int32) (r int32) {
-	var pTab uintptr
-	_ = pTab
-	pTab = pVtab
-	(*TDbpageTable)(unsafe.Pointer(pTab)).FpgnoTrunc = uint32(0)
-	_ = notUsed1
-	return SQLITE_OK
-}
-
-var _dbpage_module = Tsqlite3_module{
-	FiVersion: int32(2),
-}
-
 var _dbstat_module = Tsqlite3_module{}
 
 // C documentation
@@ -9035,6 +8947,14 @@ func _sqlite3BtreeSetSpillSize(tls *libc.TLS, p uintptr, mxPage int32) (r int32)
 	_sqlite3BtreeLeave(tls, p)
 	return res
 }
+
+// C documentation
+//
+//	/*
+//	** An array of pointers to extension initializer functions for
+//	** built-in extensions.
+//	*/
+var _sqlite3BuiltinExtensions = [5]uintptr{}
 
 // C documentation
 //

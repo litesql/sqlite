@@ -1,0 +1,7 @@
+#ifndef _DARWIN_LIMITS_H_
+#define _DARWIN_LIMITS_H_
+#define PATH_MAX 1024
+#define _POSIX_PATH_MAX 256
+#define _XOPEN_PATH_MAX 1024
+#define SSIZE_MAX 9223372036854775807L
+#endif

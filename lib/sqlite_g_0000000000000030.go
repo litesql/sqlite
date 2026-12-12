@@ -277,6 +277,8 @@ const __WCHAR_MAX = 4294967295
 
 const __WCHAR_MIN = 0
 
+const __WCHAR_UNSIGNED__ = 1
+
 // C documentation
 //
 //	/*

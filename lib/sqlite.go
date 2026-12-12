@@ -289,6 +289,12 @@ const DBFLAG_Vacuum = 4
 
 const DBFLAG_VacuumInto = 8
 
+const DBPAGE_COLUMN_DATA = 1
+
+const DBPAGE_COLUMN_PGNO = 0
+
+const DBPAGE_COLUMN_SCHEMA = 2
+
 const DB_ResetWanted = 8
 
 const DB_SchemaLoaded = 1
@@ -2045,6 +2051,8 @@ const SQLITE_EMPTY = 16
 
 const SQLITE_ENABLE_COLUMN_METADATA = 1
 
+const SQLITE_ENABLE_DBPAGE_VTAB = 1
+
 const SQLITE_ENABLE_FTS5 = 1
 
 const SQLITE_ENABLE_MATH_FUNCTIONS = 1
@@ -3381,6 +3389,13 @@ type TDbFixer = struct {
 	FzDb     uintptr
 	FzType   uintptr
 	FpName   uintptr
+}
+
+type TDbpageTable = struct {
+	Fbase      Tsqlite3_vtab
+	Fdb        uintptr
+	FiDbTrunc  int32
+	FpgnoTrunc TPgno
 }
 
 // C documentation
@@ -14954,6 +14969,79 @@ func _dbMallocRawFinish(tls *libc.TLS, db uintptr, n Tu64) (r uintptr) {
 	return p
 }
 
+func _dbpageBegin(tls *libc.TLS, pVtab uintptr) (r int32) {
+	var pTab uintptr
+	_ = pTab
+	pTab = pVtab
+	(*TDbpageTable)(unsafe.Pointer(pTab)).FpgnoTrunc = uint32(0)
+	return SQLITE_OK
+}
+
+// C documentation
+//
+//	/*
+//	** Close a dbpagevfs cursor.
+//	*/
+func _dbpageClose(tls *libc.TLS, pCursor uintptr) (r int32) {
+	var pCsr uintptr
+	_ = pCsr
+	pCsr = pCursor
+	if (*TDbpageCursor)(unsafe.Pointer(pCsr)).FpPage1 != 0 {
+		_sqlite3PagerUnrefPageOne(tls, (*TDbpageCursor)(unsafe.Pointer(pCsr)).FpPage1)
+	}
+	Xsqlite3_free(tls, pCsr)
+	return SQLITE_OK
+}
+
+// C documentation
+//
+//	/*
+//	** Disconnect from or destroy a dbpagevfs virtual table.
+//	*/
+func _dbpageDisconnect(tls *libc.TLS, pVtab uintptr) (r int32) {
+	Xsqlite3_free(tls, pVtab)
+	return SQLITE_OK
+}
+
+func _dbpageEof(tls *libc.TLS, pCursor uintptr) (r int32) {
+	var pCsr uintptr
+	_ = pCsr
+	pCsr = pCursor
+	return libc.BoolInt32((*TDbpageCursor)(unsafe.Pointer(pCsr)).Fpgno > (*TDbpageCursor)(unsafe.Pointer(pCsr)).FmxPgno)
+}
+
+// C documentation
+//
+//	/*
+//	** Move a dbpagevfs cursor to the next entry in the file.
+//	*/
+func _dbpageNext(tls *libc.TLS, pCursor uintptr) (r int32) {
+	var pCsr uintptr
+	var rc int32
+	_, _ = pCsr, rc
+	rc = SQLITE_OK
+	pCsr = pCursor
+	(*TDbpageCursor)(unsafe.Pointer(pCsr)).Fpgno = (*TDbpageCursor)(unsafe.Pointer(pCsr)).Fpgno + 1
+	return rc
+}
+
+// C documentation
+//
+//	/* Cancel any pending truncate.
+//	*/
+func _dbpageRollbackTo(tls *libc.TLS, pVtab uintptr, notUsed1 int32) (r int32) {
+	var pTab uintptr
+	_ = pTab
+	pTab = pVtab
+	(*TDbpageTable)(unsafe.Pointer(pTab)).FpgnoTrunc = uint32(0)
+	_ = notUsed1
+	return SQLITE_OK
+}
+
+var _dbpage_module = Tsqlite3_module{
+	FiVersion: int32(2),
+}
+
 var _defaultMethods = Tsqlite3_mem_methods{}
 
 var _defaultMethods1 = Tsqlite3_pcache_methods2{
@@ -21211,14 +21299,6 @@ func _sqlite3BitvecTest(tls *libc.TLS, p uintptr, i Tu32) (r int32) {
 //	** mutex is held.
 //	*/
 var _sqlite3BlockedList = uintptr(0)
-
-// C documentation
-//
-//	/*
-//	** An array of pointers to extension initializer functions for
-//	** built-in extensions.
-//	*/
-var _sqlite3BuiltinExtensions = [5]uintptr{}
 
 // C documentation
 //

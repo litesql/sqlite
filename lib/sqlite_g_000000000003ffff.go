@@ -1190,6 +1190,14 @@ func _computeNumericType(tls *libc.TLS, pMem uintptr) (r Tu16) {
 	return uint16(MEM_Real)
 }
 
+func _dbpageRowid(tls *libc.TLS, pCursor uintptr, pRowid uintptr) (r int32) {
+	var pCsr uintptr
+	_ = pCsr
+	pCsr = pCursor
+	*(*Tsqlite_int64)(__ccgo_ptr(pRowid)) = libc.Int64FromUint32((*TDbpageCursor)(unsafe.Pointer(pCsr)).Fpgno)
+	return SQLITE_OK
+}
+
 // C documentation
 //
 //	/*

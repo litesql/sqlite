@@ -5,3 +5,5 @@
 package sqlite3
 
 const EAGAIN = 11
+
+const __GNUC_EXECUTION_CHARSET_NAME = "UTF-8"

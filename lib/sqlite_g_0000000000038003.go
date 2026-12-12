@@ -10,43 +10,11 @@ import (
 	"modernc.org/libc"
 )
 
-const CHAR_BIT = 8
-
 const F_GETLK = 7
 
 const F_SETLK = 8
 
 const F_SETLKW = 9
-
-const INT_MAX = 2147483647
-
-const INT_MIN = -2147483648
-
-const LLONG_MAX = 9223372036854775807
-
-const LLONG_MIN = -9223372036854775808
-
-const LONG_MAX = 9223372036854775807
-
-const LONG_MIN = -9223372036854775808
-
-const SCHAR_MAX = 127
-
-const SCHAR_MIN = -128
-
-const SHRT_MAX = 32767
-
-const SHRT_MIN = -32768
-
-const UCHAR_MAX = 255
-
-const UINT_MAX = 4294967295
-
-const ULLONG_MAX = 18446744073709551615
-
-const ULONG_MAX = 18446744073709551615
-
-const USHRT_MAX = 65535
 
 // C documentation
 //

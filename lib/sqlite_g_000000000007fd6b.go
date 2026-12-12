@@ -1242,6 +1242,26 @@ out:
 // C documentation
 //
 //	/*
+//	** Open a new dbpagevfs cursor.
+//	*/
+func _dbpageOpen(tls *libc.TLS, pVTab uintptr, ppCursor uintptr) (r int32) {
+	var pCsr uintptr
+	_ = pCsr
+	pCsr = Xsqlite3_malloc64(tls, uint64(40))
+	if pCsr == uintptr(0) {
+		return int32(SQLITE_NOMEM)
+	} else {
+		libc.Xmemset(tls, pCsr, 0, uint64(40))
+		(*TDbpageCursor)(unsafe.Pointer(pCsr)).Fbase.FpVtab = pVTab
+		(*TDbpageCursor)(unsafe.Pointer(pCsr)).Fpgno = uint32(0)
+	}
+	*(*uintptr)(__ccgo_ptr(ppCursor)) = pCsr
+	return SQLITE_OK
+}
+
+// C documentation
+//
+//	/*
 //	** Return the length of the longest string literal in the given
 //	** expression.
 //	**
@@ -4851,61 +4871,6 @@ func _last_valueStepFunc(tls *libc.TLS, pCtx uintptr, nArg int32, apArg uintptr)
 			(*TLastValueCtx)(unsafe.Pointer(p)).FnVal = (*TLastValueCtx)(unsafe.Pointer(p)).FnVal + 1
 		}
 	}
-}
-
-// C documentation
-//
-//	/*
-//	** Implementation of SQL functions:
-//	**
-//	**   ln(X)       - natural logarithm
-//	**   log(X)      - log X base 10
-//	**   log10(X)    - log X base 10
-//	**   log(B,X)    - log X base B
-//	*/
-func _logFunc(tls *libc.TLS, context uintptr, argc int32, argv uintptr) {
-	var ans, b, x float64
-	_, _, _ = ans, b, x
-	switch Xsqlite3_value_numeric_type(tls, *(*uintptr)(__ccgo_ptr(argv))) {
-	case int32(SQLITE_INTEGER):
-		fallthrough
-	case int32(SQLITE_FLOAT):
-		x = Xsqlite3_value_double(tls, *(*uintptr)(__ccgo_ptr(argv)))
-		if x <= float64(0) {
-			return
-		}
-	default:
-		return
-	}
-	if argc == int32(2) {
-		switch Xsqlite3_value_numeric_type(tls, *(*uintptr)(__ccgo_ptr(argv))) {
-		case int32(SQLITE_INTEGER):
-			fallthrough
-		case int32(SQLITE_FLOAT):
-			b = libc.Xlog(tls, x)
-			if b <= float64(0) {
-				return
-			}
-			x = Xsqlite3_value_double(tls, *(*uintptr)(__ccgo_ptr(argv + 1*8)))
-			if x <= float64(0) {
-				return
-			}
-		default:
-			return
-		}
-		ans = libc.Xlog(tls, x) / b
-	} else {
-		switch int32(int64(Xsqlite3_user_data(tls, context))) {
-		case int32(1):
-			ans = libc.Xlog10(tls, x)
-		case int32(2):
-			ans = libc.X__builtin_log2(tls, x)
-		default:
-			ans = libc.Xlog(tls, x)
-			break
-		}
-	}
-	Xsqlite3_result_double(tls, context, ans)
 }
 
 // C documentation

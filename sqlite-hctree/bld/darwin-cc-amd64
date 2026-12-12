@@ -1,0 +1,4 @@
+#!/bin/sh
+DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+RES=$(clang -print-resource-dir)
+exec clang -target x86_64-apple-darwin -nostdinc -isystem "$RES/include" -isystem "$DIR/darwin-include" "$@"

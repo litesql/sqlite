@@ -5,5 +5,3 @@
 package sqlite3
 
 type Twchar_t = uint32
-
-const __WCHAR_MAX__ = 4294967295

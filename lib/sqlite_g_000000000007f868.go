@@ -1852,26 +1852,6 @@ func _dbpageBeginTrans(tls *libc.TLS, pTab uintptr) (r int32) {
 
 // C documentation
 //
-//	/*
-//	** Open a new dbpagevfs cursor.
-//	*/
-func _dbpageOpen(tls *libc.TLS, pVTab uintptr, ppCursor uintptr) (r int32) {
-	var pCsr uintptr
-	_ = pCsr
-	pCsr = Xsqlite3_malloc64(tls, uint64(40))
-	if pCsr == uintptr(0) {
-		return int32(SQLITE_NOMEM)
-	} else {
-		libc.Xmemset(tls, pCsr, 0, uint64(40))
-		(*TDbpageCursor)(unsafe.Pointer(pCsr)).Fbase.FpVtab = pVTab
-		(*TDbpageCursor)(unsafe.Pointer(pCsr)).Fpgno = uint32(0)
-	}
-	*(*uintptr)(__ccgo_ptr(ppCursor)) = pCsr
-	return SQLITE_OK
-}
-
-// C documentation
-//
 //	/* Invoke sqlite3PagerTruncate() as necessary, just prior to COMMIT
 //	*/
 func _dbpageSync(tls *libc.TLS, pVtab uintptr) (r int32) {

@@ -1,0 +1,11 @@
+#!/bin/sh
+DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+RES=$(clang -print-resource-dir)
+args=""
+for a in "$@"; do
+  if [ "$a" != "-mlong-double-64" ]; then
+    set -- "$@" "$a"
+  fi
+  shift
+done
+exec clang -target arm64-apple-darwin -nostdinc -isystem "$RES/include" -isystem "$DIR/darwin-include" "$@"

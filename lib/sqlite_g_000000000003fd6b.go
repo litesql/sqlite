@@ -1438,6 +1438,98 @@ func _dbReallocFinish(tls *libc.TLS, db uintptr, p uintptr, n Tu64) (r uintptr) 
 	return pNew
 }
 
+func _dbpageColumn(tls *libc.TLS, pCursor uintptr, ctx uintptr, i int32) (r int32) {
+	bp := tls.Alloc(16)
+	defer tls.Free(16)
+	var db, pCsr uintptr
+	var rc int32
+	var _ /* pDbPage at bp+0 */ uintptr
+	_, _, _ = db, pCsr, rc
+	pCsr = pCursor
+	rc = SQLITE_OK
+	switch i {
+	case 0: /* pgno */
+		Xsqlite3_result_int64(tls, ctx, libc.Int64FromUint32((*TDbpageCursor)(unsafe.Pointer(pCsr)).Fpgno))
+	case int32(1): /* data */
+		*(*uintptr)(__ccgo_ptr(bp)) = uintptr(0)
+		if (*TDbpageCursor)(unsafe.Pointer(pCsr)).Fpgno == libc.Uint32FromInt32(_sqlite3PendingByte/(*TDbpageCursor)(unsafe.Pointer(pCsr)).FszPage+libc.Int32FromInt32(1)) {
+			/* The pending byte page. Assume it is zeroed out. Attempting to
+			 ** request this page from the page is an SQLITE_CORRUPT error. */
+			Xsqlite3_result_zeroblob(tls, ctx, (*TDbpageCursor)(unsafe.Pointer(pCsr)).FszPage)
+		} else {
+			rc = _sqlite3PagerGet(tls, (*TDbpageCursor)(unsafe.Pointer(pCsr)).FpPager, (*TDbpageCursor)(unsafe.Pointer(pCsr)).Fpgno, bp, 0)
+			if rc == SQLITE_OK {
+				Xsqlite3_result_blob(tls, ctx, _sqlite3PagerGetData(tls, *(*uintptr)(__ccgo_ptr(bp))), (*TDbpageCursor)(unsafe.Pointer(pCsr)).FszPage, uintptr(-libc.Int32FromInt32(1)))
+			}
+			_sqlite3PagerUnref(tls, *(*uintptr)(__ccgo_ptr(bp)))
+		}
+	default: /* schema */
+		db = Xsqlite3_context_db_handle(tls, ctx)
+		Xsqlite3_result_text(tls, ctx, (*(*TDb)(__ccgo_ptr((*Tsqlite3)(unsafe.Pointer(db)).FaDb + uintptr((*TDbpageCursor)(unsafe.Pointer(pCsr)).FiDb)*32))).FzDbSName, -int32(1), libc.UintptrFromInt32(0))
+		break
+	}
+	return rc
+}
+
+// C documentation
+//
+//	/*
+//	** idxNum:
+//	**
+//	**     0     schema=main, full table scan
+//	**     1     schema=main, pgno=?1
+//	**     2     schema=?1, full table scan
+//	**     3     schema=?1, pgno=?2
+//	**
+//	** idxStr is not used
+//	*/
+func _dbpageFilter(tls *libc.TLS, pCursor uintptr, idxNum int32, idxStr uintptr, argc int32, argv uintptr) (r int32) {
+	var db, pBt, pCsr, pTab, zSchema uintptr
+	var iPg Ti64
+	var rc int32
+	_, _, _, _, _, _, _ = db, iPg, pBt, pCsr, pTab, rc, zSchema
+	pCsr = pCursor
+	pTab = (*Tsqlite3_vtab_cursor)(unsafe.Pointer(pCursor)).FpVtab
+	db = (*TDbpageTable)(unsafe.Pointer(pTab)).Fdb
+	_ = idxStr
+	_ = argc
+	/* Default setting is no rows of result */
+	(*TDbpageCursor)(unsafe.Pointer(pCsr)).Fpgno = uint32(1)
+	(*TDbpageCursor)(unsafe.Pointer(pCsr)).FmxPgno = uint32(0)
+	if idxNum&int32(2) != 0 {
+		zSchema = Xsqlite3_value_text(tls, *(*uintptr)(__ccgo_ptr(argv)))
+		(*TDbpageCursor)(unsafe.Pointer(pCsr)).FiDb = _sqlite3FindDbName(tls, db, zSchema)
+		if (*TDbpageCursor)(unsafe.Pointer(pCsr)).FiDb < 0 {
+			return SQLITE_OK
+		}
+	} else {
+		(*TDbpageCursor)(unsafe.Pointer(pCsr)).FiDb = 0
+	}
+	pBt = (*(*TDb)(__ccgo_ptr((*Tsqlite3)(unsafe.Pointer(db)).FaDb + uintptr((*TDbpageCursor)(unsafe.Pointer(pCsr)).FiDb)*32))).FpBt
+	if pBt == uintptr(0) {
+		return SQLITE_OK
+	}
+	(*TDbpageCursor)(unsafe.Pointer(pCsr)).FpPager = _sqlite3BtreePager(tls, pBt)
+	(*TDbpageCursor)(unsafe.Pointer(pCsr)).FszPage = _sqlite3BtreeGetPageSize(tls, pBt)
+	(*TDbpageCursor)(unsafe.Pointer(pCsr)).FmxPgno = _sqlite3BtreeLastPage(tls, pBt)
+	if idxNum&int32(1) != 0 {
+		iPg = Xsqlite3_value_int64(tls, *(*uintptr)(__ccgo_ptr(argv + uintptr(idxNum>>int32(1))*8)))
+		if iPg < int64(1) || iPg > libc.Int64FromUint32((*TDbpageCursor)(unsafe.Pointer(pCsr)).FmxPgno) {
+			(*TDbpageCursor)(unsafe.Pointer(pCsr)).Fpgno = uint32(1)
+			(*TDbpageCursor)(unsafe.Pointer(pCsr)).FmxPgno = uint32(0)
+		} else {
+			(*TDbpageCursor)(unsafe.Pointer(pCsr)).Fpgno = libc.Uint32FromInt64(iPg)
+			(*TDbpageCursor)(unsafe.Pointer(pCsr)).FmxPgno = (*TDbpageCursor)(unsafe.Pointer(pCsr)).Fpgno
+		}
+	} else {
+	}
+	if (*TDbpageCursor)(unsafe.Pointer(pCsr)).FpPage1 != 0 {
+		_sqlite3PagerUnrefPageOne(tls, (*TDbpageCursor)(unsafe.Pointer(pCsr)).FpPage1)
+	}
+	rc = _sqlite3PagerGet(tls, (*TDbpageCursor)(unsafe.Pointer(pCsr)).FpPager, uint32(1), pCsr+24, 0)
+	return rc
+}
+
 // C documentation
 //
 //	/*
